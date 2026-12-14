@@ -18,10 +18,13 @@ export async function jumpToLine(songId, lineId) {
   if (state.song?.id !== songId) {
     bus.emit('song:open', songId);
     await new Promise(r => {
-      const off = bus.on('song:opened', () => { off(); r(); });
-      setTimeout(r, 5000);
+      const off = bus.on('song:opened', song => {
+        if (song.id === songId) { clearTimeout(timer); off(); r(); }
+      });
+      const timer = setTimeout(() => { off(); r(); }, 5000);
     });
   }
+  if (state.song?.id !== songId) return;
   const line = lineById(lineId);
   if (!line?._el) return;
   line._el.scrollIntoView({ block: 'center', behavior: 'smooth' });

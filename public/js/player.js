@@ -1,5 +1,5 @@
 // 播放控制：本地音频 / 计时器两种音源、全局倍速、歌词同步高亮、逐字 KTV 进度、单句播放/循环、打轴。
-import { $, $$, fmtTime, toast, bus, setStatus, debounce } from './util.js';
+import { $, $$, fmtTime, toast, bus, setStatus } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderLineContent } from './render.js';
@@ -50,7 +50,10 @@ export function isPlaying() {
 }
 
 export function play() {
+  stopLinePreview();
   if (player.mode === 'timer') {
+    if (!state.song) return toast('请先打开一首歌');
+    if (timerEnd() && player.timerBase >= timerEnd()) player.timerBase = 0;
     if (!player.timerRunning) {
       player.timerRunning = true;
       player.timerStartedAt = performance.now();
@@ -87,6 +90,7 @@ export function setRate(rate, { save = true } = {}) {
     player.timerStartedAt = performance.now();
   }
   player.rate = rate;
+  if (previewAudio) previewAudio.playbackRate = rate;
   const a = audio();
   a.playbackRate = rate;
   a.defaultPlaybackRate = rate;
@@ -112,9 +116,11 @@ export function applyVolume() {
   const muted = s.muted === true;
   const vol = Math.max(0, Math.min(1, Number(s.volume ?? 1)));
   audio().volume = muted ? 0 : vol;
+  if (previewAudio) previewAudio.volume = muted ? 0 : vol;
   const slider = $('#volume');
   if (slider) {
     slider.value = String(vol);
+    slider.style?.setProperty('--progress', vol*100 + '%');
     slider.disabled = player.mode === 'timer';
     slider.title = player.mode === 'timer' ? '计时模式下音量由外部播放器控制' : '音量（- / = 调节，Ctrl+↑/↓ 微调）';
   }
@@ -154,10 +160,13 @@ export function stepVolume(d) {
 // ------------------------------------------------------------ 音源
 let audioLoadToken = 0;
 export function loadSongAudio(song) {
+  stopLinePreview();
   const a = audio();
   const token = ++audioLoadToken;
   clearSegment();
   pause();
+  a.removeAttribute('src');
+  a.load();
   if (song?.audio) {
     // 音频以 Blob 存于 IndexedDB，object URL 异步生成；期间先进入音频模式
     player.hasAudio = true;
@@ -179,14 +188,13 @@ export function loadSongAudio(song) {
     });
     applyVolume(); // src 变更后部分浏览器会重置音量
   } else {
-    a.removeAttribute('src');
-    a.load();
     player.hasAudio = false;
     setMode(song?.lines?.length ? 'timer' : 'audio', { quiet: true });
   }
   player.timerBase = 0;
   player.timerRunning = false;
   player.timerDuration = null;
+  syncHighlight();
   a.playbackRate = player.rate;
   updateTimeUI();
   updatePlayUI();
@@ -197,9 +205,17 @@ export function setMode(mode, { quiet = false } = {}) {
     toast('当前歌曲没有音频，请先上传音频');
     mode = 'timer';
   }
-  if (player.mode !== mode) pause();
+  const change = player.mode !== mode;
+  const position = change ? Math.max(0, lyricTime()) : 0;
+  if (change) pause();
   player.mode = mode;
   if (mode === 'audio') player.timerDuration = null;
+  if (change) {
+    clearSegment();
+    if (mode === 'timer') player.timerBase = position;
+    else if (player.hasAudio && audio().getAttribute('src')) audio().currentTime = Math.max(0, position + offset());
+    syncHighlight(true);
+  }
   document.body.dataset.source = mode;
   $$('button[data-source]').forEach(b => b.classList.toggle('active', b.dataset.source === mode));
   applyVolume(); // 计时模式下音量滑杆置灰
@@ -218,7 +234,10 @@ function startLoop() {
     syncHighlight();
     checkSegment();
     updateTimeUI();
-    if (player.mode === 'timer') updatePlayUI();
+    if (player.mode === 'timer' && !player.segment && timerEnd() > 0 && lyricTime() >= timerEnd()) {
+      pause();
+      seekLyric(timerEnd());
+    }
     if (isPlaying()) rafId = requestAnimationFrame(tick);
   };
   rafId = requestAnimationFrame(tick);
@@ -266,7 +285,7 @@ export function centerLine(el, behavior = 'smooth', onlyIfFar = false) {
   const view = $('#lyrics');
   const rect = el.getBoundingClientRect();
   const vr = view.getBoundingClientRect();
-  const target = vr.height * 0.38;
+  const target = vr.height * 0.45;
   const delta = rect.top - vr.top - target + rect.height / 2;
   if (onlyIfFar && Math.abs(delta) < vr.height * 0.18) return;
   view.scrollTo({ top: Math.max(0, view.scrollTop + delta), behavior });
@@ -316,7 +335,7 @@ function updateKaraoke(line, t) {
   const en = isWordMarks();
   const lines = state.song.lines;
   const kj = buildKaraoke(jp, 'rt, .w-ro, .en-note, .liaison-arc, .en-brk');
-  const { p, weighted } = karaokeProgress(lines, lines.indexOf(line), t);
+  const { p, weighted } = karaokeProgress(lines, state.activeIdx, t);
   // 无逐字时间轴时按音拍加权（汉字按读音拍数），有逐字时间轴时按字；英语按字符均匀推进
   applySung(kj, (!en && weighted) ? weightedChars(line, p, kj.chars.length) : p * kj.chars.length);
   const ro = line._el.querySelector('.ro');
@@ -367,6 +386,69 @@ export function playLines(lineIds, { loop = false } = {}) {
 export function playLine(line, { loop = false } = {}) {
   if (!line) return;
   playLines([line.id], { loop });
+}
+
+let previewAudio = null;
+let previewGeneration = 0;
+let previewFrame = null;
+
+export function stopLinePreview() {
+  previewGeneration++;
+  if (previewFrame !== null) cancelAnimationFrame(previewFrame);
+  previewFrame = null;
+  if (previewAudio) {
+    previewAudio.pause();
+    previewAudio.removeAttribute('src');
+    previewAudio = null;
+  }
+}
+
+/** 不切换当前歌曲，以独立音频播放词条出处的一句。 */
+export async function playLinePreview(songId, lineId) {
+  stopLinePreview();
+  const generation = previewGeneration;
+  const song = state.song?.id === songId ? state.song : await api.song(songId);
+  if (generation !== previewGeneration) return false;
+  const lines = song?.lines || [];
+  const index = lines.findIndex(line => line.id === lineId);
+  if (index < 0) throw new Error('找不到这句歌词，歌曲可能已修改');
+  if (!song.audio) throw new Error('这首歌没有音频，请先上传或下载音频');
+  const url = await api.audioUrl(song.id, String(song.audio.size || '') + (song.updatedAt || ''));
+  if (generation !== previewGeneration) return false;
+  if (!url) throw new Error('找不到本地音频，请先下载或上传音频');
+  const { start, end } = segmentRange(lines, index);
+  const offset = Number(song.offset) || 0;
+  const segmentEnd = Math.max(0, end + offset);
+  const a = new Audio(url);
+  previewAudio = a;
+  a.volume = state.settings.muted ? 0 : Math.max(0, Math.min(1, Number(state.settings.volume ?? 1)));
+  a.playbackRate = player.rate;
+  a.preservesPitch = state.settings.preservePitch !== false;
+  a.currentTime = Math.max(0, start + offset);
+  const finish = () => { if (previewAudio === a) stopLinePreview(); };
+  a.addEventListener('ended', finish);
+  a.addEventListener('timeupdate', () => { if (a.currentTime >= segmentEnd) finish(); });
+  a.addEventListener('error', () => {
+    if (previewAudio !== a) return;
+    finish();
+    toast('片段播放失败：音频格式不受支持或文件不可用', { error: true });
+  });
+  pause();
+  try {
+    await a.play();
+  } catch (error) {
+    if (previewAudio === a) { finish(); throw error; }
+    return false;
+  }
+  if (previewAudio !== a) return false;
+  const checkEnd = () => {
+    if (previewAudio !== a) return;
+    if (a.currentTime >= segmentEnd) { finish(); return; }
+    previewFrame = requestAnimationFrame(checkEnd);
+  };
+  checkEnd();
+  if (song.timeline !== 'synced') toast('当前歌词时间轴为估算，片段可能不准确');
+  return true;
 }
 
 /** 练习当前多行选区：循环播放选中的整段，并退出多行选择模式 */
@@ -475,9 +557,9 @@ export function stepLine(dir) {
 }
 
 // ------------------------------------------------------------ 偏移（整体对齐歌词与音频）
-const saveOffset = debounce(async (id, v) => {
+async function saveOffset(id, v) {
   try { await api.patchSong(id, { offset: v }); } catch (err) { toast('偏移保存失败：' + err.message, { error: true }); }
-}, 500);
+}
 
 export function setOffset(v, { quiet = false } = {}) {
   if (!state.song) return;
@@ -522,6 +604,7 @@ export function calibrateOffset() {
 export const tapSync = { active: false, idx: 0, stamps: [] };
 
 export function startTapSync() {
+  if (tapSync.active || tapSync.saving) return;
   const lines = state.song?.lines || [];
   if (!lines.length) { toast('没有歌词可打轴'); return; }
   if (!player.hasAudio) { toast('打轴需要先上传音频'); return; }
@@ -538,17 +621,22 @@ export function startTapSync() {
 }
 
 export function tap() {
-  if (!tapSync.active) return;
+  if (!tapSync.active || tapSync.saving) return;
   const lines = state.song.lines;
   if (tapSync.idx >= lines.length) return;
-  tapSync.stamps[tapSync.idx] = Math.max(0, (audio().currentTime || 0) - offset());
+  const time = Math.max(0, (audio().currentTime || 0) - offset());
+  if (Math.round(time * 1000) <= Math.round(tapSync.stamps.at(-1) * 1000)) {
+    toast('请在上一个打点之后继续，或先撤销打点');
+    return;
+  }
+  tapSync.stamps[tapSync.idx] = time;
   tapSync.idx++;
   updateTapUI();
   if (tapSync.idx >= lines.length) toast('全部打完，点「完成」保存');
 }
 
 export function untap() {
-  if (!tapSync.active || tapSync.idx === 0) return;
+  if (!tapSync.active || tapSync.saving || tapSync.idx === 0) return;
   tapSync.idx--;
   tapSync.stamps.length = tapSync.idx;
   const t = tapSync.stamps[tapSync.idx - 1] ?? 0;
@@ -557,29 +645,30 @@ export function untap() {
 }
 
 export async function finishTapSync(save = true) {
-  const lines = state.song?.lines || [];
+  if (!tapSync.active || (save && tapSync.saving)) return;
+  const song = state.song;
+  const stamps = [...tapSync.stamps];
+  if (save && !stamps.length) { toast('请先打点，或点击取消退出'); return; }
+  if (save) {
+    tapSync.saving = true;
+    $('#tapbar').inert = true;
+    try {
+      await api.saveTapTiming(song.id, song.lines.map(line => line.id), stamps);
+    } catch (e) {
+      toast('保存失败：' + e.message, { error: true });
+      return;
+    } finally {
+      tapSync.saving = false;
+      $('#tapbar').inert = false;
+    }
+  }
   tapSync.active = false;
   $('#tapbar').hidden = true;
   document.body.classList.remove('tapping');
   $$('.line.tap-next').forEach(el => el.classList.remove('tap-next'));
-  if (!save || !tapSync.stamps.length) return;
-  // 未打到的行：沿用最后一个间隔往后排
-  const patches = [];
-  let last = 0;
-  lines.forEach((ln, i) => {
-    let t = tapSync.stamps[i];
-    if (!Number.isFinite(t)) t = last + 3;
-    last = t;
-    patches.push({ id: ln.id, time: Math.round(t * 1000) / 1000, end: null });
-  });
-  try {
-    const res = await api.patchLines(state.song.id, patches, { record: true, kind: 'timing', note: '打轴' });
-    await api.patchSong(state.song.id, { timeline: 'synced' });
+  if (save && state.song === song) {
     bus.emit('song:reload', { keepPosition: true });
-    toast(`已保存 ${tapSync.stamps.length} 句时间`);
-    return res;
-  } catch (e) {
-    toast('保存失败：' + e.message, { error: true });
+    toast('已保存 ' + stamps.length + ' 句时间');
   }
 }
 
@@ -596,28 +685,34 @@ function updateTapUI() {
 }
 
 // ------------------------------------------------------------ UI
+function timerEnd() {
+  const last = state.song?.lines?.at(-1);
+  return player.timerDuration ?? (last ? Math.max(last.end || 0, last.time + 5) : 0);
+}
+
 function updateTimeUI() {
   const cur = $('#time-cur');
   const dur = $('#time-dur');
   const bar = $('#seek');
-  if (player.mode === 'timer') {
-    cur.textContent = fmtTime(lyricTime());
-    const last = state.song?.lines?.at?.(-1);
-    const total = player.timerDuration ?? (last ? last.time + 5 : 0);
-    dur.textContent = total ? fmtTime(total, 0) : '--:--';
-    if (!bar._dragging) bar.value = total ? String(Math.min(1000, lyricTime() / total * 1000)) : '0';
-  } else {
-    const a = audio();
-    const d = a.duration;
-    cur.textContent = fmtTime(a.currentTime || 0);
-    dur.textContent = Number.isFinite(d) ? fmtTime(d, 0) : '--:--';
-    if (!bar._dragging) bar.value = Number.isFinite(d) && d > 0 ? String((a.currentTime / d) * 1000) : '0';
-  }
+  const timer = player.mode === 'timer';
+  const time = timer ? lyricTime() : audio().currentTime || 0;
+  const total = timer ? timerEnd() : audio().duration;
+  const currentText = fmtTime(time);
+  const durationText = Number.isFinite(total) && total > 0 ? fmtTime(total, 0) : '--:--';
+  // 逐字同步跟随每一帧，时间文本只在显示值改变时更新。
+  if (cur.textContent !== currentText) cur.textContent = currentText;
+  if (dur.textContent !== durationText) dur.textContent = durationText;
+  const progress = total > 0 ? Math.round(Math.min(1, Math.max(0, time / total)) * 1000) : 0;
+  if (!bar._dragging && Number(bar.value) !== progress) bar.value = String(progress);
+  const fill = Number(bar.value) / 10 + '%';
+  if (bar.style?.getPropertyValue?.('--progress') !== fill) bar.style?.setProperty('--progress', fill);
 }
 
 function updatePlayUI() {
   const playing = isPlaying();
   const btn = $('#btn-play');
+  if (btn.dataset?.playing === String(playing)) return;
+  if (btn.dataset) btn.dataset.playing = String(playing);
   btn.innerHTML = playing
     ? '<svg viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
@@ -627,7 +722,7 @@ function updatePlayUI() {
 
 export function initPlayer() {
   const a = audio();
-  a.addEventListener('play', () => { startLoop(); updatePlayUI(); applyVolume(); });
+  a.addEventListener('play', () => { stopLinePreview(); startLoop(); updatePlayUI(); applyVolume(); });
   a.addEventListener('pause', () => { updatePlayUI(); syncHighlight(); });
   a.addEventListener('ended', updatePlayUI);
   a.addEventListener('timeupdate', () => { if (!isPlaying()) { syncHighlight(); updateTimeUI(); } });
@@ -662,21 +757,21 @@ export function initPlayer() {
 
   const bar = $('#seek');
   bar.addEventListener('input', () => {
+    if (!bar._dragging) clearSegment();
     bar._dragging = true;
     const frac = Number(bar.value) / 1000;
     if (player.mode === 'timer') {
-      const last = state.song?.lines?.at?.(-1);
-      seekLyric(frac * (player.timerDuration ?? (last ? last.time + 5 : 0)));
+      seekLyric(frac * (timerEnd()));
     } else if (Number.isFinite(a.duration)) {
       a.currentTime = frac * a.duration;
     }
   });
-  bar.addEventListener('change', () => { bar._dragging = false; clearSegment(); });
+  for (const event of ['change','pointerup','pointercancel','blur']) bar.addEventListener(event, () => { bar._dragging = false; });
 
   $('#rate-select').addEventListener('change', (e) => setRate(Number(e.target.value)));
   $$('button[data-source]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.source)));
 
-  // 音量（不在设置抽屉中，手动绑定；polish.js 会自动为其补齐滑杆样式）
+  // 音量
   const vol = $('#volume');
   if (vol) {
     vol.addEventListener('input', (e) => setVolume(Number(e.target.value)));

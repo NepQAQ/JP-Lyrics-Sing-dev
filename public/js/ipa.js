@@ -102,7 +102,7 @@ export function loadCMUDict() {
   if (dictCache) return Promise.resolve(dictCache);
   if (dictPromise) return dictPromise;
   dictPromise = (async () => {
-    const res = await fetch('/dict/cmudict.gz');
+    const res = await fetch('dict/cmudict.gz');
     if (!res.ok) throw new Error('发音词典加载失败：HTTP ' + res.status);
     let text;
     if (typeof DecompressionStream === 'function') {

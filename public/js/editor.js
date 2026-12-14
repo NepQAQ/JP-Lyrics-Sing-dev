@@ -14,7 +14,7 @@ import { attachRomajiIME } from './ime.js';
 import { lyricTime, playLine } from './player.js';
 import { filterCreditLines } from './credits.js';
 import { lineStart } from './timing.js';
-import { getWords, isEnglish, isKorean, isWordMarks, marksField, marksFromWords, wordsField, readingLineField, stripWmWords, wmStructureChanged, wmSplitWord, segmentEnglish } from './english.js';
+import { getWords, isEnglish, isKorean, isWordMarks, marksField, marksFromWords, wordsField, readingLineField, stripWmWords, wmSplitWord, segmentEnglish } from './english.js';
 import { segmentKorean, romanizeWord } from './korean.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
 import { readingMarksField, getReadingMarks, normalizeReadingMarks, remapReadingMarks, toggleReadingSlash, setReadingLinkOn, clearReadingRange, readingWordText } from './romarks.js';
@@ -83,6 +83,8 @@ export async function splitWord(words, wi, cuts) {
  * fields: 要更新的字段 {words, wordsEdited, romaji, zh, text, time}
  */
 export async function saveLine(line, fields, { kind = 'edit', note = '', applySame } = {}) {
+  const owner = state.song;
+  if (!owner || !owner.lines.includes(line)) throw new Error('歌曲已切换，请重新打开要编辑的行');
   const same = applySame ?? state.settings.applySameLines !== false;
   const targets = [line, ...(same && fields.text === undefined ? sameTextLines(line) : [])];
   const patches = targets.map((ln, i) => {
@@ -93,7 +95,8 @@ export async function saveLine(line, fields, { kind = 'edit', note = '', applySa
     }
     return p;
   });
-  const res = await api.patchLines(state.song.id, patches, { record: true, kind, note });
+  const res = await api.patchLines(owner.id, patches, { record: true, kind, note });
+  if (owner !== state.song) return targets;
   if (res.resorted) {
     // 时间改动导致重新排序：用服务端返回的整首歌词刷新
     const keep = new Map(state.song.lines.map(l => [l.id, l._el]));
@@ -127,14 +130,15 @@ function selWord() {
 }
 
 function clearSelection() {
+  $('#wt-range')?.setAttribute('aria-pressed','false');
   sel.lineId = null;
   sel.a = sel.b = -1;
-  $$('.w.selected, .rw.selected').forEach(el => el.classList.remove('selected'));
+  $$('.w.selected, .rw.selected, .ipa-w.selected').forEach(el => el.classList.remove('selected'));
   $('#word-toolbar').hidden = true;
 }
 
 function paintSelection() {
-  $$('.w.selected, .rw.selected').forEach(el => el.classList.remove('selected'));
+  $$('.w.selected, .rw.selected, .ipa-w.selected').forEach(el => el.classList.remove('selected'));
   const line = lineById(sel.lineId);
   if (!line?._el) return;
   for (let i = sel.a; i <= sel.b; i++) {
@@ -145,7 +149,7 @@ function paintSelection() {
 
 // 只重绘选中态，不收起工具条里的字母选择行（划掉字母时连续点选）
 function repaintSelected() {
-  $$('.w.selected, .rw.selected').forEach(el => el.classList.remove('selected'));
+  $$('.w.selected, .rw.selected, .ipa-w.selected').forEach(el => el.classList.remove('selected'));
   const line = lineById(sel.lineId);
   if (!line?._el) return;
   for (let i = sel.a; i <= sel.b; i++) {
@@ -161,7 +165,7 @@ function positionToolbar(line) {
   const words = getWords(line);
   const count = sel.b - sel.a + 1;
   $('#wt-merge').disabled = count < 2;
-  $('#wt-info').textContent = count > 1 ? `已选 ${count} 个词（Shift+点击扩展）` : `「${words[sel.a]?.t || ''}」`;
+  $('#wt-info').textContent = count > 1 ? `已选 ${count} 个词` : `「${words[sel.a]?.t || ''}」`;
   const m = words[sel.a]?.m || {};
   $$('#word-toolbar [data-hl]').forEach(b => b.classList.toggle('active', m.hl === b.dataset.hl));
   $('#wt-box').classList.toggle('active', !!m.box);
@@ -176,6 +180,13 @@ function positionToolbar(line) {
   $('#wt-note-row').hidden = true;
   const slashRow = $('#wt-slash-row');
   if (slashRow) slashRow.hidden = true;
+  requestAnimationFrame(() => {
+    if (tb.hidden || !line._el?.isConnected) return;
+    const word = line._el.querySelector('.jp .selected');
+    if (!word) return;
+    const overlap = word.getBoundingClientRect().bottom + 12 - tb.getBoundingClientRect().top;
+    if (overlap > 0) $('#lyrics').scrollTop += overlap;
+  });
 }
 
 function onWordClick(ev, wordEl) {
@@ -183,7 +194,7 @@ function onWordClick(ev, wordEl) {
   const line = lineById(lineEl?.dataset.id);
   if (!line || !Array.isArray(getWords(line))) return;
   const wi = Number(wordEl.dataset.wi);
-  if (ev.shiftKey && sel.lineId === line.id) {
+  if ((ev.shiftKey || $('#wt-range').getAttribute('aria-pressed') === 'true') && sel.lineId === line.id) {
     sel.a = Math.min(sel.a, wi);
     sel.b = Math.max(sel.b, wi);
   } else if (sel.lineId === line.id && sel.a === wi && sel.b === wi) {
@@ -511,7 +522,6 @@ function renderChars() {
   const box = $('#le-chars');
   box.replaceChildren();
   const words = ed.draft.words;
-  let pos = 0;
   words.forEach((w, wi) => {
     const chip = h('span', { class: `chip-word${w.p ? ' punct' : ''}`, dataset: { wi: String(wi) } });
     const chars = [...w.t];
@@ -525,7 +535,6 @@ function renderChars() {
       }
     });
     box.append(chip);
-    pos += chars.length;
     if (wi < words.length - 1) {
       box.append(h('button', { type: 'button', class: 'gap on', title: '合并左右两个词', dataset: { join: String(wi) } }));
     }
@@ -1036,6 +1045,13 @@ function initDictionary() {
 // =============================================================== 初始化
 export function initEditor() {
   initToolbar();
+  const range = $('#wt-range');
+  range.onclick = () => {
+    const active = range.getAttribute('aria-pressed') === 'true';
+    range.setAttribute('aria-pressed', String(!active));
+    $('#wt-info').textContent = active ? '已选 ' + (sel.b-sel.a+1) + ' 个词' : '点选同一行的结束词';
+  };
+  bus.on('lang:changed', clearSelection);
   initLineEditor();
   initFulltext();
   initDictionary();

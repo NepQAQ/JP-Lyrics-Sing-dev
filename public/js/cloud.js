@@ -5,6 +5,7 @@
 import { $, bus, toast } from './util.js';
 import { api, proxyBase } from './api.js';
 import { authFetch, authToken, authUser, isLoggedIn } from './auth.js';
+import { mergePlaylists } from './playlist-core.js';
 
 const PUSH_DEBOUNCE_MS = 3000;
 const RETRY_DELAY_MS = 30000;
@@ -20,6 +21,7 @@ let applyingRemote = false; // 拉取应用期间吞掉 local:dirty，避免推�
 let lastError = null;
 let pushTimer = null;
 let retryTimer = null;
+let bulkImporting = false; // 歌单批量导入期间挂起自动推送，结束后一次性冲刷（见 cloudBulkImport）
 const pushQueue = new Map(); // key → { type, id? }
 const noAudioAsked = new Set(); // 本同步周期已弹过查重弹窗的歌曲 id（弹窗被关闭不存决策，防同周期重复询问）
 
@@ -76,14 +78,39 @@ export function mergeDictionary(localDict, remoteDict) {
 }
 
 /**
- * 配置合并：云端值覆盖本地同名键（登录拉取语义）。
- * cloudSync 是设备级开关，不参与云端合并。
+ * 配置合并：普通设置由云端覆盖；词库按 ID 合并，词条笔记按更新时间合并；
+ * 歌单按 id 做 LWW + 墓碑（整份覆盖会让多端互相冲掉对方的歌单与导入进度）。
+ * cloudSync / activePlaylistId 是设备级状态，不参与云端合并。
  */
 export function mergeConfig(localConfig, remoteConfig) {
   const out = { ...(localConfig || {}) };
   for (const [k, v] of Object.entries(remoteConfig || {})) {
-    if (k === 'cloudSync') continue;
-    out[k] = v;
+    if (k === 'cloudSync' || k === 'activePlaylistId') continue;
+    if (k === 'playlists') {
+      out[k] = mergePlaylists(out[k] || [], v || []);
+    } else if (k === 'vocabCollections') {
+      out[k] = [...new Map([...(out[k] || []), ...(v || [])].map(c => [c.id, c])).values()];
+    } else if (k === 'vocabNotes') {
+      const notes = { ...(out[k] || {}) };
+      for (const [surface, note] of Object.entries(v || {})) {
+        if (!note || typeof note !== 'object') continue;
+        const local = notes[surface] || {};
+        const merged = { ...((Number(note.updatedAt) || 0) >= (Number(local.updatedAt) || 0) ? note : local) };
+        // 自动学习记录不能覆盖另一设备上的移除/恢复或已生成的 AI 分析。
+        for (const [field, stamp] of [['excluded', 'excludedAt'], ['analysis', 'analysisAt'], ['meaning', 'meaningAt']]) {
+          const winner = (Number(note[stamp]) || 0) >= (Number(local[stamp]) || 0) ? note : local;
+          if (Number(winner[stamp]) > 0) {
+            merged[field] = winner[field];
+            merged[stamp] = winner[stamp];
+            if (field === 'meaning') merged.source = winner.source || '';
+          }
+        }
+        const studied = [local.studiedAt, note.studiedAt].map(Number).filter(n => Number.isFinite(n) && n > 0);
+        if (studied.length) merged.studiedAt = Math.min(...studied);
+        notes[surface] = merged;
+      }
+      out[k] = notes;
+    } else out[k] = v;
   }
   return out;
 }
@@ -247,7 +274,7 @@ async function pullAndMerge() {
     const [userData, list, localSongs] = await Promise.all([
       authFetch('/api/cloud/user-data'),
       authFetch('/api/cloud/songs'),
-      api.rawSongs(),
+      api.cloudCatalog(),
     ]);
     const remoteSongs = list.songs || [];
     const remoteConfig = parseJsonSafe(userData.configJson);
@@ -296,24 +323,28 @@ async function applyRemoteUserData(remoteConfig, remoteDict) {
   if (remoteConfig && typeof remoteConfig === 'object' && Object.keys(remoteConfig).length) {
     const local = await api.settings();
     const merged = mergeConfig(local, remoteConfig);
-    applyingRemote = true;
-    try {
-      await api.saveSettings(merged); // local:dirty 被吞掉
-    } finally {
-      applyingRemote = false;
+    if (JSON.stringify(local) !== JSON.stringify(merged)) {
+      applyingRemote = true;
+      try {
+        await api.saveSettings(merged); // local:dirty 被吞掉
+      } finally {
+        applyingRemote = false;
+      }
+      bus.emit('cloud:config-applied', { config: merged });
     }
-    bus.emit('cloud:config-applied', { config: merged });
   }
   if (remoteDict && typeof remoteDict === 'object' && Object.keys(remoteDict).length) {
     const local = await api.dictionary();
     const merged = mergeDictionary(local, remoteDict);
-    applyingRemote = true;
-    try {
-      await api.putDictionaryRaw(merged);
-    } finally {
-      applyingRemote = false;
+    if (JSON.stringify(local) !== JSON.stringify(merged)) {
+      applyingRemote = true;
+      try {
+        await api.putDictionaryRaw(merged);
+      } finally {
+        applyingRemote = false;
+      }
+      bus.emit('cloud:dict-applied', { dict: merged });
     }
-    bus.emit('cloud:dict-applied', { dict: merged });
   }
 }
 
@@ -361,7 +392,7 @@ async function applyRemoteSongs(remoteSongs) {
 /** 补齐本地缺失 / 过期的音频缓存（「立即同步」时调用）。 */
 async function downloadMissingAudio() {
   if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
     if (!song.audio) continue;
@@ -393,7 +424,7 @@ async function downloadMissingAudio() {
  */
 async function uploadMissingAudio() {
   if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   const ids = songsNeedingAudioUpload(songs, loadAudioSigs());
   const byId = new Map((songs || []).filter((s) => s?.id).map((s) => [s.id, s]));
   let count = 0;
@@ -423,6 +454,21 @@ async function uploadMissingAudio() {
 
 // =============================================================== 推送
 
+/**
+ * 歌单批量导入会连续产生上千个 local:dirty。若沿用 3 秒防抖，
+ * user-data 会被反复重写，歌曲 PUT 也会被打散成很多小批次。
+ * 导入期间只把事件累积进 pushQueue，结束后一次性冲刷。
+ */
+export function beginBulkImport() {
+  bulkImporting = true;
+  if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+}
+
+export function endBulkImport() {
+  bulkImporting = false;
+  flushPushes().catch(() => {});
+}
+
 function schedulePush(event) {
   if (!isLoggedIn()) return;
   const type = event?.type;
@@ -430,6 +476,7 @@ function schedulePush(event) {
   const key = type === 'song' ? `song:${event.id}` : type === 'song-delete' ? `del:${event.id}` : type;
   if (type === 'song' && pushQueue.has(`del:${event.id}`)) return; // 已删除，跳过过期编辑
   pushQueue.set(key, { type, id: event.id });
+  if (bulkImporting) return; // 批量导入结束后统一冲刷
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
@@ -809,11 +856,11 @@ export function cloudAudioReady() {
 /**
  * 下载单曲音频到本设备 IndexedDB（带进度）。进度与完成经 bus 广播：
  * cache:progress { songId, loaded, total } / cache:changed { songId } / cache:error { songId, error }。
- * songRecord 可传 api.rawSongs() 的完整记录避免批量时重复读库。
+ * songRecord 可传 api.cloudCatalog() 的摘要记录避免批量时重复读库。
  */
 export async function cacheSongAudio(id, songRecord) {
   if (!cloudAudioReady()) throw new Error('云同步未配置');
-  const song = songRecord || (await api.rawSongs()).find((s) => s?.id === id);
+  const song = songRecord || await api.rawSong(id);
   if (!song?.audio) throw new Error('该歌曲没有云端音频');
   const blob = await downloadAudio(id, song.audio.mime, (loaded, total) => {
     bus.emit('cache:progress', { songId: id, loaded, total });
@@ -826,7 +873,7 @@ export async function cacheSongAudio(id, songRecord) {
 /** 全部下载：补齐缺失与过期的本设备缓存（顺序执行），返回处理数量。 */
 export async function cacheAllAudio() {
   if (!cloudAudioReady()) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
     if (!song?.audio) continue;

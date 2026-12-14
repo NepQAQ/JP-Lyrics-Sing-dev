@@ -44,6 +44,17 @@ test('rubyRomajiHTML：汉字仍注假名，假名注罗马音', () => {
   assert.ok(!html.includes('<rt></rt>'));
 });
 
+test('歌词模式将汉字注音也转为罗马音，不受假名设置影响', () => {
+  const html = rubyRomajiHTML('触った', 'さわった', 'katakana', undefined, { romanizeKanji: true });
+  assert.equal(html, '<ruby>触<rt>sawa</rt></ruby><ruby>った<rt>tta</rt></ruby>');
+});
+
+test('切换注音保留混写的假名、连续促音和标点', () => {
+  const text = 'キュンと、ずっっと！';
+  const html = rubyRomajiHTML(text, text);
+  assert.equal(html.replace(/<rt>.*?<\/rt>|<\/?ruby>/g, ''), text);
+});
+
 test('rubyRomajiHTML：纯假名逐字罗马音', () => {
   assert.equal(
     rubyRomajiHTML('かな', 'かな'),

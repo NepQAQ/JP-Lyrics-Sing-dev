@@ -101,6 +101,7 @@ function playUrl(url, id) {
   });
 }
 
+let usedBrowserSpeech = false;
 function speakBrowser(text, id, lang = 'ja') {
   return new Promise((resolve, reject) => {
     if (!('speechSynthesis' in window)) { reject(new Error('浏览器不支持朗读')); return; }
@@ -117,6 +118,7 @@ function speakBrowser(text, id, lang = 'ja') {
     if (voice) u.voice = voice;
     u.onend = resolve;
     u.onerror = () => reject(new Error('浏览器朗读失败'));
+    usedBrowserSpeech = true;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   });
@@ -124,17 +126,17 @@ function speakBrowser(text, id, lang = 'ja') {
 
 export function stopSpeech() {
   runId++;
-  window.speechSynthesis?.cancel?.();
+  if (usedBrowserSpeech) window.speechSynthesis?.cancel?.();
   if (currentAudio) { currentAudio.pause(); currentAudio.src = ''; currentAudio = null; }
 }
 
 export async function speak(text, { lang = 'ja', onStatus = (m, e) => setStatus(m, { error: e }) } = {}) {
   const src = String(text || '').trim();
-  if (!src) return;
+  if (!src) return false;
   stopSpeech();
   const id = runId;
   for (const chunk of chunks(src, 120, lang)) {
-    if (id !== runId) return;
+    if (id !== runId) return false;
     let ok = false;
     for (const p of await providers(chunk, lang)) {
       try {
@@ -143,16 +145,17 @@ export async function speak(text, { lang = 'ja', onStatus = (m, e) => setStatus(
         ok = true;
         break;
       } catch {
-        if (id !== runId) return;
+        if (id !== runId) return false;
       }
     }
     if (!ok) {
       try { await speakBrowser(chunk, id, lang); } catch (e) {
-        if (id !== runId) return;
+        if (id !== runId) return false;
         onStatus(lang === 'ja' ? '朗读失败：在线语音与浏览器日语语音都不可用' : '朗读失败：在线语音与浏览器语音都不可用', true);
-        return;
+        return false;
       }
     }
   }
   if (id === runId) onStatus('');
+  return id === runId;
 }

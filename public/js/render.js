@@ -2,7 +2,7 @@
 import { $, escapeHTML, h } from './util.js';
 import { state } from './state.js';
 import { rubyHTML, rubyRomajiHTML } from './kana.js';
-import { lineRomaji } from './analyzer.js';
+import { lineRomaji, usesSourceRomaji } from './analyzer.js';
 import { getWords, isEnglish, isKorean, isWordMarks, readingLineField } from './english.js';
 import { getReadingMarks, readingLettersHTML, lettersHTML, ARC_HTML } from './romarks.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
@@ -143,10 +143,10 @@ export function jpHTML(line, { inline = false } = {}) {
     const title = w.m?.note ? ` title="${escapeHTML(w.m.note)}"` : '';
     const ruby = w.p ? escapeHTML(w.t)
       : (state.settings.romajiOnKana
-        ? rubyRomajiHTML(w.t, w.k, script, escapeHTML)
+        ? rubyRomajiHTML(w.t, w.k, script, escapeHTML, { romanizeKanji: true })
         : rubyHTML(w.t, w.k, script, escapeHTML));
     if (!inline) {
-      return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}>${ruby}</span>`;
+      return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}><span class="w-jp">${ruby}</span></span>`;
     }
     const tone = w.m?.tone ? `<sup class="tone">${TONE_GLYPH[w.m.tone]}</sup>` : '';
     const rm = roMarks?.[i];
@@ -164,6 +164,9 @@ export function jpHTML(line, { inline = false } = {}) {
 export function romajiHTML(line) {
   if (isWordMarks()) return englishIpaHTML(line);
   if (line.romaji) return `<span class="ro-override">${escapeHTML(line.romaji)}</span>`;
+  if (usesSourceRomaji(line)) {
+    return `<span class="ro-override">${escapeHTML(lineRomaji(line))}</span>`;
+  }
   if (!Array.isArray(line.words)) return '';
   const marks = getReadingMarks(line);
   let color = 0;
@@ -182,12 +185,13 @@ export function renderLineContent(line) {
   const el = line._el;
   if (!el) return;
   const inline = state.settings.layout === 'inline';
+  const sourceRoma = !isWordMarks() && usesSourceRomaji(line);
   const jp = el.querySelector('.jp');
   jp.lang = isEnglish() ? 'en' : (isKorean() ? 'ko' : 'ja');
-  jp.innerHTML = jpHTML(line, { inline });
+  jp.innerHTML = jpHTML(line, { inline: inline && !sourceRoma });
   jp._karaoke = null;
   const ro = el.querySelector('.ro');
-  ro.innerHTML = inline && !line.romaji ? '' : romajiHTML(line);
+  ro.innerHTML = inline && !line.romaji && !sourceRoma ? '' : romajiHTML(line);
   ro._karaoke = null;
   ro.classList.toggle('empty', !ro.textContent.trim());
   el.querySelector('.zh').textContent = line.zh || '';
@@ -275,6 +279,7 @@ export function applyDisplayClasses() {
   b.classList.toggle('lang-en', s.songLang === 'en');
   b.classList.toggle('lang-ko', s.songLang === 'ko');
   b.classList.toggle('hide-furigana', !s.showFurigana);
+  b.classList.toggle('romaji-annotation', !!s.romajiOnKana);
   b.classList.toggle('hide-romaji', !s.showRomaji);
   b.classList.toggle('hide-en-ipa', !s.showEnIpa);
   b.classList.toggle('hide-ko-ro', !s.showKoRo);

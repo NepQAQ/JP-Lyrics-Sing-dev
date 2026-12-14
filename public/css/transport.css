@@ -1,0 +1,142 @@
+/* Playback deck. The secondary controls stay in a single anchored popover. */
+.player {
+  position:relative; z-index:31; display:grid; grid-template-columns: minmax(0,1fr) minmax(300px,42%) minmax(0,1fr);
+  grid-template-areas:"track buttons options" "track seek options"; gap:1px 14px; align-items:center;
+  padding:12px clamp(14px,1.65vw,28px); min-width:0;
+}
+/* The rail keeps its natural height even when the available row is folded. */
+.player-slot { display:grid; grid-template-rows:minmax(0,1fr); align-items:start; min-width:0; z-index:31 }
+.player-collapsed .player-slot {
+  grid-template-rows:minmax(0,0fr); opacity:0; visibility:hidden; pointer-events:none; overflow:clip;
+}
+.deck-motion { --fold-time:.3s; --fold-ease:cubic-bezier(.22,.8,.3,1) }
+.deck-motion .layout { transition:padding-bottom var(--fold-time) var(--fold-ease) }
+.deck-motion #pr-status { transition:flex-basis var(--fold-time) var(--fold-ease),padding-top var(--fold-time) var(--fold-ease) }
+.deck-motion .player-slot {
+  transition:grid-template-rows var(--fold-time) var(--fold-ease),opacity .2s ease,visibility 0s;
+}
+.player-collapsed .deck-motion .player-slot { transition-delay:0s,0s,var(--fold-time) }
+.deck-motion .player-expand {
+  transition:transform .2s var(--fold-ease),opacity .14s ease,visibility 0s linear .14s;
+}
+.player-collapsed .deck-motion .player-expand { transition-delay:.1s,.1s,0s }
+.player-collapsed .player-expand:active { transform:scale(.94) }
+.track { grid-area:track; display:flex; align-items:center; gap:15px; min-width:0; cursor:pointer; border-radius:16px }
+#track-art { width:66px; border-radius:15px }
+.song-title { font-size:17px; line-height:1.5 }
+.song-artist { font-size:13px; margin-top:4px; color:var(--text-2) }
+.player-main,.player-options,.player-seek,.extra-actions { display:flex; align-items:center }
+.player-main { grid-area:buttons; justify-content:center; gap:clamp(4px,1.25vw,22px); position:relative }
+.player-main .icon-btn { width:40px; height:40px; border-radius:50%; color:var(--text) }
+.player-main svg { width:23px; height:23px }
+.player-main .active { color:var(--accent) }
+.player-extra { position:absolute; left:0 }
+#quick-mic { position:absolute; right:0; order:3 }
+#quick-mic svg { width:20px; height:20px }
+.player-extra svg { width:20px; height:20px }
+.play-btn {
+  width:52px; height:52px; border-radius:50%; border:1px solid #ffffff70; cursor:pointer;
+  background:var(--accent); color:var(--accent-ink); box-shadow:0 3px 16px var(--accent-soft),inset 0 2px 3px #ffffff50;
+  display:grid; place-items:center; flex:none;
+}
+[data-theme=dusk] .play-btn { background:linear-gradient(140deg,#fff,#edddff 58%,#c6b7ff); color:#271c44; box-shadow:0 0 24px #dab5ff40 }
+.play-btn:hover { filter:brightness(1.08) }
+.play-btn svg { width:28px; height:28px }
+#btn-back-tenth { order:-1 }
+#btn-back-tenth svg,#btn-forward-tenth svg { width:17px; height:17px; opacity:.78 }
+.player-seek { grid-area:seek; gap:11px }
+.time { font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums }
+.player-seek input { flex:1; min-width:0 }
+.player input[type=range] {
+  appearance:none; margin:0; height:26px; cursor:pointer; touch-action:pan-y;
+  background:linear-gradient(to right,var(--accent) var(--progress,0%),var(--border-strong) var(--progress,0%)) center/100% 4px no-repeat;
+}
+.player input[type=range]::-webkit-slider-thumb { appearance:none; border-radius:50%; width:12px; height:12px; background:var(--text); box-shadow:0 0 6px #160c4155 }
+.player input[type=range]::-moz-range-thumb { border:none; border-radius:50%; width:12px; height:12px; background:var(--text) }
+.player input[type=range]:active::-webkit-slider-thumb { transform:scale(1.3) }
+.player-options { grid-area:options; justify-content:flex-end; gap:clamp(4px,.8vw,16px) }
+.player-options .icon-btn { height:38px; width:36px; border-radius:50% }
+.player-options svg { width:20px; height:20px }
+.volume { padding:0; gap:2px; border:none }
+.volume input[type=range] { width:clamp(60px,6.5vw,110px) }
+#btn-mute svg { width:19px; height:19px }
+.rate { border-radius:99px; height:34px; font-size:13px; background:var(--shade); padding:0 10px }
+.rate:focus-within { outline:2px solid var(--accent) }
+.rate select { width:100%; height:100% }
+.player-side {
+  position:absolute; right:0; bottom:calc(100% + 10px); width:min(330px,100%);
+  background:var(--surface); border:1px solid var(--rim); box-shadow:var(--shadow);
+  border-radius:var(--menu-radius); padding:16px; display:grid; gap:12px; overflow:auto; max-height:calc(100dvh - var(--player-h) - var(--player-safe) - 24px);
+}
+.extra-actions { gap:8px }
+.extra-actions .icon-btn { font-size:13px; width:auto; flex:1; display:flex; align-items:center; justify-content:center; gap:6px; background:var(--surface-2); height:40px; border-radius:var(--control-radius) }
+.player-side .offset { justify-content:space-between }
+.player-side .offset .icon-btn { width:36px; height:38px }
+.player-side .offset input { padding:5px 2px; width:54px; background:var(--surface-2) }
+.player-side .source { display:flex; padding:4px; border-radius:calc(var(--control-radius) + 4px) }
+.player-side .source button { font-size:14px; height:34px; border-radius:var(--control-radius); flex:1 }
+.player-side .btn { height:36px }
+.player .status { position:absolute; left:5px; bottom:calc(100% + 4px); max-width:calc(100% - 10px); padding:3px 10px; background:var(--surface); border-radius:10px; height:auto; pointer-events:none }
+.status:empty { display:none }
+@media(max-width:1120px) {
+  .player { grid-template-columns:minmax(0,1fr) 40% minmax(0,1fr); gap:0 9px }
+  .player-options,.player-main { gap:4px }
+  #track-art { width:55px }
+  .track { gap:10px }
+}
+@media(max-width:940px) {
+  .volume input[type=range] { width:46px }
+  .player-extra { position:static; order:-2 }
+  .player-main { justify-content:space-around; gap:0 }
+  #quick-mic { position:static; width:38px }
+  .player-options { gap:0 }
+  .player-options .icon-btn { width:32px }
+  .player-main .icon-btn { width:36px }
+  .play-btn { width:46px; height:46px }
+  .rate { padding:0 4px }
+  .song-title { font-size:15px }
+  .song-artist { font-size:12px }
+  .player { padding:10px 12px }
+}
+@media(max-width:815px) {
+  .player { grid-template-columns:minmax(0,1fr) 43% minmax(0,1fr) }
+  .volume input[type=range] { width:36px }
+  #quick-mic { width:30px }
+}
+@media(max-width:699px) and (min-height:501px), (max-width:479px) {
+  .player { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"track options" "seek seek" "buttons buttons"; padding:12px 15px 10px; gap:4px 2px; border-radius:var(--round) }
+  #track-art { width:42px; border-radius:11px }
+  .track { gap:9px }
+  .song-head { line-height:1.25 }
+  .song-artist { font-size:11px; margin-top:1px }
+  .player-options { gap:2px }
+  .player-options .icon-btn { height:40px; width:34px }
+  .player-options .volume input { display:none }
+  .player-main { justify-content:space-between; max-width:400px; width:100%; margin:auto }
+  .player-main .icon-btn { width:42px; height:44px }
+  .play-btn { width:48px; height:48px }
+  #quick-mic { width:42px }
+  .player-seek { gap:8px }
+  .time { font-size:11px }
+  .player-side { left:0; width:100% }
+  .player-side .volume { display:flex; gap:12px }
+  .player-side .volume input { flex:1 }
+  .player-side .volume .icon-btn { width:36px; height:36px }
+  #btn-back-tenth { order:0 }
+  #btn-next { order:2 }
+  #btn-forward-tenth { order:1 }
+}
+@media(max-width:360px) {
+  .player { padding:9px }
+  .player-main .icon-btn,#quick-mic { width:34px }
+  .player-options .icon-btn { width:31px }
+}
+@media(max-height:500px) and (min-width:480px) {
+  .player { padding:4px 8px; grid-template-areas:"track buttons options" "seek seek seek"; grid-template-columns:1fr 46% 1fr; border-radius:18px; gap:0 4px }
+  #track-art { width:34px; border-radius:9px }
+  .player .play-btn { height:38px; width:38px }
+  .player-main .icon-btn,#quick-mic { width:32px; height:36px }
+  .player-options .volume { display:none }
+  .player-seek { height:20px }
+  .player-side { padding:9px; gap:5px }
+}

@@ -285,3 +285,31 @@ export function weightedChars(line, progress, domCount) {
   }
   return w.length;
 }
+
+// 只移动打过点的行。后续行若将被挤到前面，整体顺延并保留原来的句间距离。
+export function retimeLines(lines, stamps) {
+  if (!stamps.length || stamps.length > lines.length) throw new Error('打点数量与歌词不匹配');
+  const starts = stamps.map(t => Math.round(t * 1000));
+  if (starts.some((t,i) => !Number.isFinite(t) || t < 0 || (i && t <= starts[i - 1]))) {
+    throw new Error('打点时间应递增，请撤销错误的打点');
+  }
+  const old = lines.map(line => Math.round(lineStart(line) * 1000));
+  const count = stamps.length;
+  const shift = old[count] <= starts[count - 1] ? starts[count - 1] - old[count - 1] : 0;
+  return lines.map((line,i) => {
+    if (i >= count && !shift) return line;
+    const start = starts[i] ?? (old[i] + shift);
+    const next = starts[i+1] ?? (old[i+1] + shift);
+    const result = { ...line, time: start / 1000, end: null };
+    if (line.wordTiming?.length) {
+      // 新间隔容不下时等比例缩短；间隔变长时保留原有逐字时长。
+      const length = line.wordTiming.at(-1).endtime - old[i];
+      const ratio = length > 0 && next > start ? Math.min(1, (next - start) / length) : 1;
+      const at = time => Math.round(start + (time - old[i]) * ratio);
+      result.wordTiming = line.wordTiming.map(word => ({
+        ...word, starttime: at(word.starttime), endtime: at(word.endtime),
+      }));
+    }
+    return result;
+  });
+}

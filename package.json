@@ -3,7 +3,16 @@
   "private": true,
   "description": "日语/英语/韩语歌词跟唱学习工具（纯前端）",
   "scripts": {
-    "build": "node -e \"\"",
-    "index:marumaru": "node scripts/build-marumaru-index.mjs"
+    "build": "node scripts/check-assets.mjs",
+    "index:marumaru": "node scripts/build-marumaru-index.mjs",
+    "start": "node scripts/preview.mjs",
+    "test": "node --test",
+    "test:perf": "node scripts/check-perf.mjs",
+    "test:ui": "node scripts/check-ui.mjs",
+    "test:study": "node scripts/check-study.mjs",
+    "test:upgrade": "node scripts/check-upgrade.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
   }
 }

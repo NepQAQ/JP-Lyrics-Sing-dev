@@ -5,11 +5,173 @@ import {
   ROMA_VER, romaToKanaString, alignSourceRoma, numberToKana, numberReadingInfo, numberReading, hasUnreadDigits,
 } from '../public/js/source-roma.js';
 import { kanaToRomaji } from '../public/js/kana.js';
-import { hasUnreadDigits as analyzerHasUnreadDigits } from '../public/js/analyzer.js';
+import { hasUnreadDigits as analyzerHasUnreadDigits, lineRomaji } from '../public/js/analyzer.js';
+import { romajiHTML, renderLineContent } from '../public/js/render.js';
+import { state } from '../public/js/state.js';
+import { api } from '../public/js/api.js';
+import { backfillNeteaseRoma, fetchWordTiming } from '../public/js/song.js';
 
 test('ROMA_VER 暴露版本号（romaVer 落后的旧分析会触发重新分析）', () => {
   assert.equal(typeof ROMA_VER, 'number');
   assert.ok(ROMA_VER >= 1);
+});
+
+test('来源罗马音优先于自动生成，手动读音和标记优先于来源', () => {
+  state.settings = { songLang: 'ja', layout: 'lines' };
+  const line = { text: '夢', words: [{ t: '夢', k: 'ゆめ', r: 'yume' }], roma: 'yu me' };
+  assert.equal(lineRomaji(line), 'yu me');
+  assert.match(romajiHTML(line), />yu me</);
+  assert.equal(lineRomaji({ ...line, romaji: 'manual' }), 'manual');
+  assert.equal(lineRomaji({ ...line, wordsEdited: true }), 'yume');
+  assert.equal(lineRomaji({ ...line, roMarks: { 0: { slash: [0] } } }), 'yume');
+  assert.equal(lineRomaji({ ...line, roma: '' }), 'yume');
+  assert.match(romajiHTML({ ...line, roma: '<unsafe>' }), /&lt;unsafe&gt;/);
+});
+
+test('逐词布局保留来源罗马音行，同时允许汉字上方显示罗马音', () => {
+  state.settings = { songLang: 'ja', layout: 'inline', romajiOnKana: true };
+  const elements = {
+    '.jp': {},
+    '.ro': { textContent: 'yu me', classList: { toggle() {} } },
+    '.zh': {},
+  };
+  const line = {
+    text: '夢', words: [{ t: '夢', k: 'ゆめ', r: 'yume' }], roma: 'yu me',
+    _el: { querySelector: (selector) => elements[selector], classList: { toggle() {} } },
+  };
+  renderLineContent(line);
+  assert.match(elements['.ro'].innerHTML, />yu me</);
+  assert.doesNotMatch(elements['.jp'].innerHTML, /class="w-ro"/);
+  assert.match(elements['.jp'].innerHTML, /夢<rt>yume<\/rt>/);
+});
+
+test('补取罗马音使用当前绑定来源，保存失败不标记完成且可重试', async () => {
+  state.settings = { songLang: 'ja' };
+  const song = { id: 'song', source: 'netease', sourceId: 'old',
+    lyricSource: { source: 'netease', sourceId: 'new' },
+    lines: [{ id: 'line', text: '夢', words: null }] };
+  state.song = song;
+  const oldFetch = api.online.neteaseLyric;
+  const oldPatchLines = api.patchLines;
+  const oldPatchSong = api.patchSong;
+  let fetchedId;
+  try {
+    api.online.neteaseLyric = async (id) => {
+      fetchedId = id;
+      return { lines: [{ text: '夢', romaji: 'yu me' }] };
+    };
+    api.patchLines = async () => { throw new Error('存储失败'); };
+    api.patchSong = async () => {};
+    await assert.rejects(() => backfillNeteaseRoma(song), /存储失败/);
+    assert.equal(fetchedId, 'new');
+    assert.equal(song.romaSynced, undefined);
+    assert.equal(song.lines[0].roma, undefined);
+    api.patchLines = async () => { state.song = null; };
+    assert.equal(await backfillNeteaseRoma(song), 1);
+    assert.equal(song.lines[0].roma, 'yu me');
+    assert.equal(song.romaSynced, 3);
+  } finally {
+    api.online.neteaseLyric = oldFetch;
+    api.patchLines = oldPatchLines;
+    api.patchSong = oldPatchSong;
+    state.song = null;
+  }
+});
+
+test('旧版已尝试的网易云歌曲重新补取同源罗马音，保留手动编辑', async () => {
+  state.settings = { songLang: 'ja' };
+  const song = { id: 'song', source: 'netease', sourceId: '123', romaSynced: true, lines: [
+    { id: 'a', text: '夢', roma: 'other version' },
+    { id: 'b', text: '空', wordsEdited: true },
+    { id: 'c', text: '海', romaji: 'manual' },
+    { id: 'd', text: '花', roMarks: { 0: {} } },
+  ] };
+  state.song = song;
+  const oldFetch = api.online.neteaseLyric;
+  const oldPatchLines = api.patchLines;
+  const oldPatchSong = api.patchSong;
+  let fetches = 0;
+  try {
+    api.online.neteaseLyric = async () => {
+      fetches++;
+      return { lines: ['夢', '空', '海', '花'].map(text => ({ text, romaji: 'source' })) };
+    };
+    api.patchLines = async () => { state.song = null; };
+    api.patchSong = async () => {};
+    assert.equal(await backfillNeteaseRoma(song), 1);
+    assert.equal(song.lines[0].roma, 'source');
+    assert.equal(song.lines[1].roma, undefined);
+    assert.equal(song.lines[2].roma, undefined);
+    assert.equal(song.lines[3].roma, undefined);
+    assert.equal(song.romaSynced, 3);
+    state.song = song;
+    assert.equal(await backfillNeteaseRoma(song), 0);
+    assert.equal(fetches, 1);
+  } finally {
+    api.online.neteaseLyric = oldFetch;
+    api.patchLines = oldPatchLines;
+    api.patchSong = oldPatchSong;
+    state.song = null;
+  }
+});
+
+test('重复歌词按时间匹配对应的来源罗马音', async () => {
+  state.settings = { songLang: 'ja' };
+  const song = { id: 'song', source: 'netease', sourceId: '123', romaSynced: 2, lines: [
+    { id: 'a', time: 10, text: '夢' },
+    { id: 'b', time: 30, text: '夢' },
+  ] };
+  state.song = song;
+  const oldFetch = api.online.neteaseLyric;
+  const oldPatchLines = api.patchLines;
+  const oldPatchSong = api.patchSong;
+  try {
+    api.online.neteaseLyric = async () => ({ lines: [
+      { time: 10, text: '夢', romaji: 'first' },
+      { time: 30, text: '夢', romaji: 'second' },
+    ] });
+    api.patchLines = async () => { state.song = null; };
+    api.patchSong = async () => {};
+    assert.equal(await backfillNeteaseRoma(song), 2);
+    assert.deepEqual(song.lines.map(line => line.roma), ['first', 'second']);
+  } finally {
+    api.online.neteaseLyric = oldFetch;
+    api.patchLines = oldPatchLines;
+    api.patchSong = oldPatchSong;
+    state.song = null;
+  }
+});
+
+test('补逐字时间轴不会覆盖来源罗马音，也不会给网易云歌曲写入其他候选的罗马音', async () => {
+  state.settings = { songLang: 'ja' };
+  const oldSearch = api.online.neteaseSearch;
+  const oldFetch = api.online.neteaseLyric;
+  const oldPatchLines = api.patchLines;
+  const texts = ['夢', '空', '海'];
+  let patches;
+  try {
+    api.online.neteaseSearch = async () => ({ results: [{ id: 'other', title: 'title', artist: 'artist' }] });
+    api.online.neteaseLyric = async () => ({ lines: texts.map((text, i) => ({
+      text, romaji: `candidate${i}`,
+      wordTiming: [{ text, starttime: (i + 1) * 1000, endtime: (i + 1) * 1000 + 500 }],
+    })) });
+    api.patchLines = async (id, value) => { patches = value; throw new Error('test stop'); };
+    for (const source of ['netease', 'lrclib']) {
+      const song = { id: source, source, title: 'title', artist: 'artist', lines: texts.map((text, i) => ({
+        id: String(i), text, time: i + 1, ...(i === 0 ? { roma: 'selected source' } : {}),
+      })) };
+      state.song = song;
+      await assert.rejects(() => fetchWordTiming(song, { quiet: true }), /test stop/);
+      assert.equal(song.lines[0].roma, 'selected source');
+      assert.equal(patches[0].roma, undefined);
+      assert.equal(patches[1].roma, source === 'netease' ? undefined : 'candidate1');
+    }
+  } finally {
+    api.online.neteaseSearch = oldSearch;
+    api.online.neteaseLyric = oldFetch;
+    api.patchLines = oldPatchLines;
+    state.song = null;
+  }
 });
 
 test('romaToKanaString：逐假名罗马音 → 假名串', () => {

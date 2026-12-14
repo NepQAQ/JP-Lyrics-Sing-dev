@@ -112,6 +112,40 @@ test('mergeConfig：空输入安全', () => {
   assert.deepEqual(mergeConfig(null, null), {});
 });
 
+test('mergeConfig：词库按 ID 合并，词条按更新时间合并并保留取消收藏/掌握状态', () => {
+  const local = {
+    vocabCollections: [{ id: 'a', name: 'A' }],
+    vocabNotes: { '風': { mistake: false, starred: false, updatedAt: 200 }, '君': { starred: true } },
+  };
+  const remote = {
+    vocabCollections: [{ id: 'b', name: 'B' }, { id: 'a', name: 'A' }],
+    vocabNotes: { '風': { mistake: true, updatedAt: 100 }, '声': { collectionIds: ['b'], updatedAt: 300 } },
+  };
+  const merged = mergeConfig(local, remote);
+  assert.deepEqual(merged.vocabCollections.map(c => c.id), ['a', 'b']);
+  assert.equal(merged.vocabNotes['風'].mistake, false);
+  assert.equal(merged.vocabNotes['風'].starred, false);
+  assert.equal(merged.vocabNotes['君'].starred, true);
+  assert.deepEqual(merged.vocabNotes['声'].collectionIds, ['b']);
+  assert.equal(mergeConfig(remote, local).vocabNotes['風'].mistake, false);
+});
+
+test('mergeConfig：较新的自动学习记录不会复活已移除词或丢失 AI 缓存，显式恢复仍生效', () => {
+  const analysis = { version: 1, kana: 'かぜ', data: { meaning: '风' } };
+  const removed = { vocabNotes: { '風': { excluded: true, excludedAt: 200, analysis, analysisAt: 200,
+    meaning: '风', source: 'ai', meaningAt: 200, updatedAt: 200 } } };
+  const studying = { vocabNotes: { '風': { excluded: false, studiedAt: 300, updatedAt: 300 } } };
+  for (const merged of [mergeConfig(removed, studying), mergeConfig(studying, removed)]) {
+    assert.equal(merged.vocabNotes['風'].excluded, true);
+    assert.equal(merged.vocabNotes['風'].studiedAt, 300);
+    assert.deepEqual(merged.vocabNotes['風'].analysis, analysis);
+    assert.equal(merged.vocabNotes['風'].meaning, '风');
+  }
+  const restored = { vocabNotes: { '風': { excluded: false, excludedAt: 400, updatedAt: 400 } } };
+  assert.equal(mergeConfig(removed, restored).vocabNotes['風'].excluded, false);
+  assert.equal(mergeConfig(restored, removed).vocabNotes['風'].excluded, false);
+});
+
 // ---------------------------------------------------------------- parseJsonSafe
 
 test('parseJsonSafe：合法 JSON 解析、非法/空返回 null', () => {

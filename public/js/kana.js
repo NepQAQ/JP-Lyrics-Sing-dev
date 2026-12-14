@@ -233,11 +233,11 @@ export function rubyAllHTML(surface, reading, script = 'hiragana', esc = (s) => 
 export function kanaToRomajiUnits(kana) {
   const s = toHiragana(kana || '');
   const units = [];
-  let pendingSokuon = false;
+  let pendingSokuon = '';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
-    if (ch === 'っ') { pendingSokuon = true; continue; }
-    if (ch === 'ー' || ch === '〜') {
+    if (ch === 'っ') { pendingSokuon += ch; continue; }
+    if (!pendingSokuon && (ch === 'ー' || ch === '〜')) {
       const prev = units[units.length - 1];
       if (prev) {
         prev.kana += ch;
@@ -253,8 +253,8 @@ export function kanaToRomajiUnits(kana) {
     let len = 1;
     if (DIGRAPHS[two]) { syl = DIGRAPHS[two]; len = 2; }
     else if (MONO[ch] !== undefined) syl = MONO[ch];
-    const prefix = pendingSokuon ? 'っ' : '';
-    pendingSokuon = false;
+    const prefix = pendingSokuon;
+    pendingSokuon = '';
     if (syl === null) {
       units.push({ kana: prefix + ch, roma: '' });
       continue;
@@ -267,25 +267,28 @@ export function kanaToRomajiUnits(kana) {
     units.push({ kana: prefix + s.slice(i, i + len), roma });
     i += len - 1;
   }
-  if (pendingSokuon) units.push({ kana: 'っ', roma: '' });
+  if (pendingSokuon) units.push({ kana: pendingSokuon, roma: '' });
   return units;
 }
 
 /**
  * 汉字上方注假名（同 rubyHTML），假名上方注各自的罗马音。
- * 汉字分片保持 <ruby>汉字<rt>假名</rt></ruby>；无 rt 的分片里每个假名单位渲染
+ * 歌词可将汉字读音一起转写为罗马音。无 rt 的分片里每个假名单位渲染
  * <ruby>假名<rt>romaji</rt></ruby>，符号 / 拉丁字母 / 数字原样输出且不加 rt。
  */
-export function rubyRomajiHTML(surface, reading, script = 'hiragana', esc = (s) => s) {
+export function rubyRomajiHTML(surface, reading, script = 'hiragana', esc = (s) => s, { romanizeKanji = false } = {}) {
   const segs = alignRuby(surface, reading);
   return segs.map(seg => {
     if (seg.rt) {
-      const rt = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
+      const kana = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
+      const rt = romanizeKanji ? kanaToRomaji(seg.rt) || kana : kana;
       return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
     }
-    const kata = isKatakanaWord(seg.b);
+    // 读音单位已转为平假名，按长度取回原文，保留混写的片假名。
+    let offset = 0;
     return kanaToRomajiUnits(seg.b).map(u => {
-      const base = kata ? toKatakana(u.kana) : u.kana;
+      const base = seg.b.slice(offset, offset + u.kana.length);
+      offset += u.kana.length;
       return u.roma ? `<ruby>${esc(base)}<rt>${esc(u.roma)}</rt></ruby>` : esc(base);
     }).join('');
   }).join('');

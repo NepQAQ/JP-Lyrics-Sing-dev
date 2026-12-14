@@ -10,6 +10,7 @@ export function escapeHTML(s) {
 
 export function fmtTime(sec, digits = 1) {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
+  sec = Number(sec.toFixed(digits));
   const m = Math.floor(sec / 60);
   const s = (sec - m * 60).toFixed(digits).padStart(digits ? 3 + digits : 2, '0');
   return `${String(m).padStart(2, '0')}:${s}`;
@@ -56,6 +57,8 @@ let toastTimer = null;
 export function toast(msg, { error = false, ms = 2600 } = {}) {
   const el = $('#toast');
   if (!el) return;
+  const parent = $('dialog[open]:last-of-type') || $('dialog[open]') || document.body;
+  if (parent?.append && el.parentElement !== parent) parent.append(el);
   el.textContent = msg;
   el.classList.toggle('error', !!error);
   el.hidden = false;
@@ -66,7 +69,7 @@ export function toast(msg, { error = false, ms = 2600 } = {}) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('show');
-    setTimeout(() => { el.hidden = true; }, 200);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 200);
   }, ms);
 }
 
@@ -146,7 +149,16 @@ export function downloadText(filename, text, mime = 'text/plain;charset=utf-8') 
 export function isTypingTarget(el) {
   if (!el) return false;
   const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION' || el.isContentEditable;
+}
+
+// Long voice and collection names need an ellipsis only on the closed button.
+// The browser mirrors the selected option here, including programmatic changes.
+export function setPickerOptions(select, ...options) {
+  if (typeof HTMLSelectedContentElement !== 'undefined') {
+    const button = h('button', { type:'button' }, h('selectedcontent'));
+    select.replaceChildren(button, ...options);
+  } else select.replaceChildren(...options);
 }
 
 export function normText(s) {

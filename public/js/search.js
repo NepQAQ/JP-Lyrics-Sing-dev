@@ -55,7 +55,7 @@ async function doSearch() {
   const libHits = state.songs.filter(s => lq.split(/\s+/).every(tok => `${s.title} ${s.artist}`.toLowerCase().includes(tok)));
   panes.library.replaceChildren(...(libHits.length ? libHits.map(s => resultItem({
     title: s.title, meta: `${s.artist || ''} · ${s.lineCount} 行${s.hasAudio ? ' · 有音频' : ''}`, badge: '曲库',
-    onClick: async () => { $('#dlg-search').close(); await openSong(s.id); },
+    onClick: async () => { $('#dlg-search').close(); if (await openSong(s.id)) bus.emit('app:mode','lyrics'); },
   })) : [h('div', { class: 'muted pad', text: '曲库中没有匹配的歌曲' })]));
   setDot('library', libHits.length ? 'done' : 'empty');
 
@@ -136,40 +136,28 @@ async function commitLyrics({ source, sourceId, title, artist, album, duration, 
     if (res.existed) toast('曲库中已有这首歌，已打开（保留了你之前的修改）');
   }
   $('#dlg-search').close();
+  bus.emit('app:mode','lyrics');
   bus.emit('library:refresh');
   return song;
 }
 
 async function loadNetease(item) {
   setStatus(`正在载入网易云歌词：${item.title}…`);
-  let data;
+  let payload;
   try {
-    data = await api.online.neteaseLyric(item.id);
+    // 与歌单批量导入共用同一份歌词映射（见 api.js neteaseSongPayload）
+    payload = await api.online.neteaseSongPayload(item);
   } catch (e) {
     toast('网易云载入失败：' + e.message, { error: true });
+    setStatus('');
     return;
   }
-  const lines = (data.lines || []).map(l => ({
-    time: Number(l.time),
-    end: Number(l.duration) > 0 ? Number(l.time) + Number(l.duration) : null,
-    text: l.text || '',
-    zh: l.zh || '',
-    wordTiming: Array.isArray(l.wordTiming) && l.wordTiming.length ? l.wordTiming : null,
-    // 网易云自带的逐假名罗马音（po kke no ta ka ra mo no）：分析时用它校正读音、给数字补读法
-    roma: typeof l.romaji === 'string' && l.romaji.trim() ? l.romaji.trim() : null,
-  })).filter(l => Number.isFinite(l.time) && l.text);
-  const kept = lines.filter(l => !isCreditLine(l.text));
-  const removed = lines.length - kept.length;
-  if (!kept.length) { toast('该结果没有可用歌词', { error: true }); return; }
-  const song = await commitLyrics({
-    source: 'netease', sourceId: String(data.id || item.id),
-    title: data.title || item.title, artist: data.artist || item.artist, album: data.album || item.album,
-        duration: (item.duration || 0) / 1000, lines: kept, timeline: 'synced',
-  });
+  const removed = payload.filteredCount || 0;
+  const song = await commitLyrics(payload);
   if (song) {
-        if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
+    if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
     setStatus('已载入，正在后台补充 Marumaru 注音…');
-        autoEnrich(state.song, { marumaru: true, timing: !kept.some(l => l.wordTiming) }).then(() => setStatus(''));
+    autoEnrich(state.song, { marumaru: true, timing: !payload.lines.some(l => l.wordTiming) }).then(() => setStatus(''));
   }
 }
 

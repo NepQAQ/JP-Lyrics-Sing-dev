@@ -3,68 +3,62 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>外语歌学习</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/app.css?v=2" />
-    <link rel="stylesheet" href="css/app-polish.css?v=2" />
-  <script>try{if(localStorage.getItem('jls-player-collapsed')==='1')document.documentElement.classList.add('player-collapsed')}catch(e){}</script>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='sans-serif'>歌</text></svg>" />
+  <title>JP Lyrics Sing · 外语跟唱</title>
+  <meta name="theme-color" content="#131535" />
+  <link rel="icon" href="art/mark.svg" />
+  <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/card-swipe.css" />
+  <link rel="stylesheet" href="css/playlists.css" />
+  <link rel="stylesheet" href="css/studio.css" />
+  <link rel="stylesheet" href="css/transport.css" />
+  <link rel="stylesheet" href="css/learning.css" />
+  <link rel="stylesheet" href="css/pickers.css" />
+  <!-- Optional DawnUI controls · PolyForm Noncommercial 1.0.0, see lib/dawnui/LICENSE.md -->
+  <link rel="stylesheet" href="lib/dawnui/controls.css" />
+  <link rel="stylesheet" href="css/study.css" />
+  <script type="module" src="lib/dawnui/controls.js"></script>
 </head>
 <body data-app="lyrics" data-source="audio">
-
-<!-- ============================== 顶栏 ============================== -->
 <header class="topbar">
-  <button id="btn-sidebar" class="icon-btn" type="button" title="曲库" aria-label="曲库">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-  </button>
-  <div class="song-head">
-    <div class="song-title-row">
-      <span id="song-title" class="song-title">JP Lyrics Studio</span>
-      <span id="song-timeline" class="tl-badge"></span>
-    </div>
-    <div id="song-artist" class="song-artist">日语歌曲练习</div>
+  <button type="button" id="study-back" class="btn ghost" data-app="lyrics" aria-label="返回歌词跟唱"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>歌词跟唱</button>
+  <div class="brand">
+    <button id="btn-sidebar" class="icon-btn" type="button" title="曲库" aria-label="切换曲库" aria-controls="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16"/></svg></button>
+    <img src="art/mark.svg" width="38" height="38" alt="" />
+    <strong>JP Lyrics <span>Sing</span></strong>
   </div>
-
-  <nav class="seg app-tabs" aria-label="模式">
-    <button type="button" data-app="lyrics" class="active">歌词</button>
-    <button type="button" data-app="practice">练习</button>
-    <button type="button" data-app="vocab">单词本</button>
+  <nav class="app-tabs glass" aria-label="学习模式">
+    <button type="button" data-app="lyrics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17V5l12-2v12M9 9l12-2M9 17a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0"/></svg>歌词</button>
+    <button type="button" data-app="learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/></svg><span class="learn-link">日语学习</span><span class="learn-today">今日</span></button>
+    <button type="button" data-app="vocab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>单词本</button>
+    <button type="button" data-app="practice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h15v12H2zM19 7l3 1-2 11M7 10h5m-5 4h3"/></svg>练习</button>
+    <button type="button" data-app="kana"><span class="nav-glyph" lang="ja">あ</span>五十音</button>
+    <button type="button" data-app="grammar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="3"/><path d="M3 8h4M3 16h4M11 8h5m-5 4h5m-5 4h3"/></svg>语法</button>
   </nav>
-
   <div class="top-actions">
-    <button class="btn ghost hide-sm" type="button" data-cmd="search" title="联网搜索歌词（网易云 / LRCLIB）">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>搜索</span>
-    </button>
-    <button class="btn ghost hide-sm" type="button" data-cmd="import" title="导入本地音频与歌词">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>导入</span>
-    </button>
-    <span class="divider hide-sm"></span>
-    <button id="btn-view" class="btn ghost lyrics-only hide-sm" type="button">跟唱</button>
-    <button id="btn-edit-mode" class="btn ghost lyrics-only" type="button" aria-pressed="false" title="编辑模式（E）：点击单词合并 / 拆分 / 高亮">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span class="hide-sm">编辑</span>
-    </button>
-    <button id="btn-cloud-status" class="icon-btn cloud-status" type="button" title="云同步" aria-label="云同步状态" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18.2 8.5 4 4 0 0 1 17.5 18z"/></svg>
-    </button>
-    <button id="btn-account" class="btn ghost account-btn" type="button" title="登录云同步账号" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg><span class="account-label">登录</span>
+    <button class="icon-btn" type="button" id="study-plan" title="学习计划" aria-label="学习计划"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></button>
+    <button class="icon-btn header-import" type="button" data-cmd="import" title="导入歌曲" aria-label="导入歌曲"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg></button>
+    <button class="icon-btn" type="button" data-cmd="search" title="联网搜索歌词" aria-label="联网搜索歌词"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></svg></button>
+    <button id="btn-theme" class="icon-btn" type="button" title="选择主题" aria-label="选择主题">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
     </button>
     <button id="btn-settings" class="icon-btn" type="button" title="显示设置" aria-label="显示设置">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
     </button>
+    <button id="btn-cloud-status" class="icon-btn cloud-status" type="button" title="云同步" aria-label="云同步状态" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18.2 8.5 4 4 0 0 1 17.5 18z"/></svg>
+    </button>
+        <button aria-label="登录或管理账号" id="btn-account" class="btn ghost account-btn" type="button" title="登录云同步账号" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg><span class="account-label">登录</span>
+    </button>
     <button id="btn-more" class="icon-btn" type="button" title="更多" aria-label="更多">
       <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg>
-    </button>
-    <button id="btn-theme" class="icon-btn" type="button" title="选择主题" aria-label="选择主题">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
     </button>
   </div>
 </header>
 
 <!-- 主题选择 -->
 <div id="theme-menu" class="popover menu theme-menu" hidden>
+  <button type="button" class="theme-opt" data-theme="dusk"><span class="swatch" style="--sw:#29275c;--sa:#ffc2e7"></span>暮色海岸</button>
   <button type="button" class="theme-opt" data-theme="auto"><span class="swatch swatch-auto" aria-hidden="true"></span>跟随系统</button>
   <button type="button" class="theme-opt" data-theme="light"><span class="swatch" style="--sw:#f7f7f5;--sa:#2f6fed" aria-hidden="true"></span>浅色</button>
   <button type="button" class="theme-opt" data-theme="dark"><span class="swatch" style="--sw:#161616;--sa:#6b9bff" aria-hidden="true"></span>深色</button>
@@ -79,7 +73,7 @@
 <!-- 显示设置 -->
 <div id="settings" class="popover settings" hidden>
   <div class="set-group">
-    <div class="set-label">语言 <span class="muted small">英语自动改用音标、韩语改用罗马字，不显示罗马音</span></div>
+    <div class="set-label">语言 <span class="muted small">英语显示音标，韩语显示罗马字</span></div>
     <div class="seg small">
       <label><input type="radio" name="songlang" value="ja" data-set="songLang" /><span>日语</span></label>
       <label><input type="radio" name="songlang" value="en" data-set="songLang" /><span>英语</span></label>
@@ -89,7 +83,7 @@
   <div class="set-group">
     <div class="set-label">视图</div>
     <div class="seg small">
-      <label><input type="radio" name="vm" value="sing" data-set="viewMode" /><span>跟唱（高亮并居中当前句）</span></label>
+      <label><input type="radio" name="vm" value="sing" data-set="viewMode" /><span>跟唱 · 自动居中</span></label>
       <label><input type="radio" name="vm" value="read" data-set="viewMode" /><span>阅读</span></label>
     </div>
   </div>
@@ -113,30 +107,30 @@
   <div class="set-group">
     <div class="set-label">显示</div>
     <div class="chips">
-      <label class="chk" data-lang="ja"><input type="checkbox" data-set="showFurigana" /> 假名注音</label>
-      <label class="chk" data-lang="ja"><input type="checkbox" data-set="showRomaji" /> 罗马音</label>
-      <label class="chk" data-lang="ja"><input type="checkbox" data-set="romajiOnKana" /> 罗马音注在假名上方（每个假名对应自己的罗马音）</label>
+      <label class="chk" data-lang="ja"><input type="checkbox" data-set="showFurigana" /> 注音</label>
+      <label class="chk" data-lang="ja"><input type="checkbox" data-set="showRomaji" /> 罗马音行</label>
+      <label class="chk" data-lang="ja"><input type="checkbox" data-set="romajiOnKana" /> 用罗马音标注汉字和假名</label>
       <label class="chk" data-lang="en"><input type="checkbox" data-set="showEnIpa" /> 音标</label>
       <label class="chk" data-lang="ko"><input type="checkbox" data-set="showKoRo" /> 罗马字</label>
       <label class="chk"><input type="checkbox" data-set="showZh" /> 中文</label>
-            <label class="chk" title="关闭后卡片翻面、提示条、按钮反馈等动效都改为瞬时切换"><input type="checkbox" data-set="motion" /> 界面动效</label>
+      <label class="chk" title="关闭后卡片翻面、提示条、按钮反馈等动效都改为瞬时切换"><input type="checkbox" data-set="motion" /> 界面动效</label>
     </div>
-    <div class="seg small" data-lang="ja">
+    <div class="seg small kana-script" data-lang="ja">
       <label><input type="radio" name="script" value="hiragana" data-set="kanaScript" /><span>注音：平假名</span></label>
       <label><input type="radio" name="script" value="katakana" data-set="kanaScript" /><span>片假名</span></label>
     </div>
   </div>
   <div class="set-group">
     <div class="set-label">字号 <span class="muted small">各行可独立调整</span></div>
-    <div class="fs-row"><span class="fs-name">全局</span><input type="range" min="0.8" max="1.6" step="0.05" data-set="fontScale" /></div>
-    <div class="fs-row" data-lang="ja"><span class="fs-name">假名注音</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontKa" /></div>
-    <div class="fs-row" data-lang="ja"><span class="fs-name">日语原文</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontJp" /></div>
-    <div class="fs-row" data-lang="ja"><span class="fs-name">罗马音</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontRo" /></div>
-    <div class="fs-row" data-lang="en"><span class="fs-name">英语原文</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontEnJp" /></div>
-    <div class="fs-row" data-lang="en"><span class="fs-name">英语音标</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontEnIpa" /></div>
-    <div class="fs-row" data-lang="ko"><span class="fs-name">韩语原文</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontKoJp" /></div>
-    <div class="fs-row" data-lang="ko"><span class="fs-name">韩语罗马字</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontKoRo" /></div>
-    <div class="fs-row"><span class="fs-name">中文翻译</span><input type="range" min="0.6" max="1.8" step="0.05" data-set="fontZh" /></div>
+    <div class="fs-row"><span class="fs-name">全局</span><input aria-label="全局字号" type="range" min="0.8" max="1.6" step="0.05" data-set="fontScale" /></div>
+    <div class="fs-row" data-lang="ja"><span class="fs-name">注音</span><input aria-label="注音字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontKa" /></div>
+    <div class="fs-row" data-lang="ja"><span class="fs-name">日语原文</span><input aria-label="日语原文字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontJp" /></div>
+    <div class="fs-row" data-lang="ja"><span class="fs-name">罗马音</span><input aria-label="罗马音字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontRo" /></div>
+    <div class="fs-row" data-lang="en"><span class="fs-name">英语原文</span><input aria-label="英语原文字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontEnJp" /></div>
+    <div class="fs-row" data-lang="en"><span class="fs-name">英语音标</span><input aria-label="英语音标字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontEnIpa" /></div>
+    <div class="fs-row" data-lang="ko"><span class="fs-name">韩语原文</span><input aria-label="韩语原文字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontKoJp" /></div>
+    <div class="fs-row" data-lang="ko"><span class="fs-name">韩语罗马字</span><input aria-label="韩语罗马字字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontKoRo" /></div>
+    <div class="fs-row"><span class="fs-name">中文翻译</span><input aria-label="中文翻译字号" type="range" min="0.6" max="1.8" step="0.05" data-set="fontZh" /></div>
   </div>
   <div class="set-group">
     <div class="set-label">同步与单句播放</div>
@@ -147,6 +141,8 @@
   </div>
   <div class="set-group">
     <div class="set-label">播放与编辑</div>
+    <label class="chk"><input type="checkbox" data-set="albumArt" /> 自动获取专辑封面</label>
+    <div class="muted small">没有网易云编号时，用歌名和歌手联网匹配。不会上传音频或歌词。</div>
     <label class="chk"><input type="checkbox" data-set="preservePitch" /> 变速时保持音高</label>
     <label class="chk"><input type="checkbox" data-set="applySameLines" /> 编辑时同步到本曲相同歌词（副歌）</label>
   </div>
@@ -161,19 +157,21 @@
 <div id="more-menu" class="popover menu" hidden>
   <button type="button" data-cmd="search" class="show-sm">联网搜索歌词</button>
   <button type="button" data-cmd="import" class="show-sm">导入本地歌曲</button>
-  <button type="button" data-app="practice" class="show-sm">切换到「练习」模式</button>
-  <button type="button" data-app="vocab" class="show-sm">打开「单词本」</button>
-  <button type="button" data-app="lyrics" class="show-sm">切换到「歌词」模式</button>
+  <button type="button" data-cmd="playlist" class="show-sm">管理歌单</button>
   <div class="menu-sep show-sm"></div>
-  <button type="button" data-cmd="info">歌曲信息 / 更换音频</button>
+  <div class="group-caption">歌曲与编辑</div>
+  <button type="button" data-cmd="info">歌曲信息与音频</button>
   <button type="button" data-cmd="fulltext">全文编辑歌词（LRC）</button>
   <button type="button" data-cmd="history">修改历史（可撤销）</button>
   <button type="button" data-cmd="dictionary">我的词典</button>
   <div class="menu-sep"></div>
-  <button type="button" data-cmd="wordtiming">获取逐字时间轴（网易云 / PetitLyrics）</button>
+  <div class="group-caption">同步与打轴</div>
+  <button type="button" data-cmd="wordtiming">获取逐字时间轴</button>
   <button type="button" data-cmd="clear-wordtiming">清除逐字时间轴</button>
-  <button type="button" data-cmd="tapsync">打轴（给纯文本歌词打时间）</button>
+  <button type="button" data-cmd="tapsync">手动打轴</button>
   <button type="button" data-cmd="ktv-sync">KTV 音频识别对齐</button>
+  <div class="menu-sep"></div>
+  <div class="group-caption">注音与翻译</div>
   <button type="button" data-cmd="marumaru">Marumaru 补充注音 / 中文</button>
   <button type="button" data-cmd="ai-review">AI 校对读音 / 罗马音</button>
   <button type="button" data-cmd="image-marks">AI 从图片导入英语标记</button>
@@ -196,13 +194,31 @@
 
 <!-- ============================== 主体 ============================== -->
 <div class="layout">
-  <aside class="sidebar" aria-label="曲库">
+  <aside id="library" class="sidebar glass" aria-label="曲库">
     <div class="sidebar-head">
-      <div class="sidebar-title">曲库 <span id="lib-count" class="muted small">0</span></div>
-      <button class="btn small primary" type="button" data-cmd="import">＋ 导入</button>
+      <div class="sidebar-title">我的曲库 <span id="lib-count" class="muted small">0</span></div>
+      <button class="btn small primary" type="button" data-cmd="import"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg>导入</button>
+      <button class="icon-btn" id="lib-close" type="button" aria-label="关闭曲库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+    </div>
+    <div id="playlist-bar" class="pl-bar" role="group" aria-label="歌单列表"></div>
+    <div id="playlist-tools" class="pl-tools">
+      <label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h9M3 16h5M18 5v15m-4-4 4 4 4-4"/></svg>排序
+      <select id="pl-sort" class="input" aria-label="歌曲排序">
+        <option value="manual">手动顺序</option>
+        <option value="newest">最近添加</option>
+        <option value="added">最早添加</option>
+        <option value="title">歌名</option>
+        <option value="reading">日语读音</option>
+        <option value="artist">歌手</option>
+        <option value="album">专辑</option>
+        <option value="duration">时长从短到长</option>
+        <option value="durationDesc">时长从长到短</option>
+      </select></label>
+      <button id="pl-deduplicate" class="btn small" type="button" hidden>清除重复</button>
     </div>
     <div class="lib-filter-row">
-      <input id="lib-filter" class="input" type="search" placeholder="筛选歌名 / 歌手" />
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></svg><input aria-label="筛选歌名或歌手" id="lib-filter" class="input" type="search" placeholder="搜索歌名或歌手" />
+      <span class="filter-rule" aria-hidden="true"></span>
       <select id="lib-lang" class="input" aria-label="按语种筛选曲库">
         <option value="">全部语种</option>
         <option value="ja">日语</option>
@@ -211,18 +227,48 @@
       </select>
     </div>
     <div id="lib-list" class="lib-list"></div>
+    <div id="playlist-progress" class="pl-progress" hidden>
+      <div class="pl-progress-head">
+        <span id="pl-progress-text" class="small">待导入</span>
+        <span class="pl-progress-actions">
+          <button id="pl-start" class="btn small primary" type="button" hidden>开始导入</button>
+          <button id="pl-pause" class="btn small" type="button" hidden>暂停</button>
+          <button id="pl-cancel" class="btn small ghost" type="button" hidden>停止</button>
+        </span>
+      </div>
+      <div class="pl-progress-track"><div id="pl-progress-fill" class="pl-progress-fill"></div></div>
+    </div>
     <div class="sidebar-foot">
       <div class="cache-summary">
         <span id="lib-cache-summary" class="muted small"></span>
         <button id="lib-download-all" class="btn small" type="button" hidden>全部下载</button>
       </div>
-      <button class="btn small ghost block" type="button" data-cmd="search">🔍 联网搜索歌词</button>
+      <button class="btn small ghost block" type="button" data-cmd="playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h11M3 11h8m-8 5h6m10 0V6l3 2m-3 8a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0"/></svg>管理歌单</button>
+      <button class="btn small ghost block" type="button" data-cmd="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></svg>联网搜歌</button>
     </div>
   </aside>
   <div id="sidebar-scrim" class="scrim"></div>
 
   <main class="main">
+    <div class="stage-tools lyrics-only">
+      <div class="views glass">
+        <button type="button" id="btn-view" data-view="sing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17V5l12-2v12M9 9l12-2M9 17a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0"/></svg>跟唱</button>
+        <button type="button" data-view="read"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>阅读</button>
+      </div>
+      <span id="song-timeline" class="tl-badge"></span>
+      <div class="tools-group">
+              <button id="btn-multi" class="icon-btn" type="button" title="多行选择（M）" aria-pressed="false" aria-label="多行选择">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><rect x="3.5" y="15" width="17" height="5" rx="1.5"/><path d="M7 11.5h10"/></svg>
+      </button>
+            <button aria-label="编辑歌词" id="btn-edit-mode" class="btn ghost lyrics-only" type="button" aria-pressed="false" title="编辑模式（E）：点击单词合并 / 拆分 / 高亮">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span class="edit-label">编辑</span>
+    </button>
+        <button type="button" id="btn-focus" class="icon-btn" aria-label="专注模式" title="专注模式" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      </div>
+    </div>
+
     <section id="lyrics" class="lyrics" tabindex="0" aria-label="歌词"></section>
+    <section id="study" tabindex="-1" aria-label="日语学习" hidden></section>
 
     <section id="practice" class="practice" aria-label="卡片练习">
       <div class="pr-toolbar">
@@ -235,17 +281,23 @@
         <span class="pr-spacer"></span>
                 <select id="pr-voice" class="input select pr-voice" aria-label="朗读音色"></select>
         <button id="pr-prev" class="btn ghost" type="button" title="上一题（←）">上一题</button>
-        <button id="pr-next" class="btn ghost" type="button" title="下一题（→ / 空格）">下一题</button>
+        <button id="pr-next" class="btn ghost" type="button" title="下一题（→）">下一题</button>
         <button id="pr-restart" class="btn ghost" type="button" title="重新洗牌，按出现频率重新抽题">重抽</button>
       </div>
       <div class="pr-stage">
-        <div id="pr-card" class="pr-card" tabindex="0" role="button" aria-label="练习卡片，点击翻面">
+        <div id="pr-card" class="pr-card" tabindex="0" role="button" aria-label="练习卡片，点击翻面" hidden>
                   <div id="pr-inner" class="pr-inner">
                     <div id="pr-front" class="pr-face pr-front"></div>
                     <div id="pr-back" class="pr-face pr-back"></div>
                   </div>
         </div>
         <div id="pr-empty" class="pr-empty muted pad" hidden></div>
+      </div>
+      <div id="pr-review" class="pr-review" hidden>
+        <button id="pr-wrong" class="btn" type="button" title="加入错题本（M）">记不住</button>
+        <button id="pr-known" class="btn ghost" type="button" title="从错题本移出">已掌握</button>
+        <button id="pr-collect" class="btn ghost" type="button">收藏到词库</button>
+        <button id="pr-remove" class="btn ghost danger" type="button">移出单词本</button>
       </div>
       <div id="pr-status" class="status-line"></div>
     </section>
@@ -257,22 +309,64 @@
           <option value="all">全部歌曲</option>
           <option value="starred">收藏的单词</option>
         </select>
-        <input id="vb-filter" class="input" type="search" placeholder="搜索：汉字 / 假名 / 罗马音 / 释义" />
+        <input id="vb-filter" class="input" type="search" placeholder="搜索单词或释义" aria-label="搜索汉字、假名、罗马音或释义" />
         <select id="vb-sort" class="input select" aria-label="排序">
           <option value="order">按出现顺序</option>
           <option value="count">按出现次数</option>
           <option value="kana">按五十音</option>
         </select>
-        <button id="vb-translate" class="btn" type="button" title="用机器翻译补全没有释义的单词（手动填写的不会被覆盖）">机翻释义</button>
-        <button id="vb-ai-fill" class="btn ai-btn" type="button" title="用 AI 补全没有释义的单词（已有释义 / 手动释义不会被覆盖）">AI 补全释义</button>
-        <button id="vb-refresh" class="btn ghost" type="button" title="重新整理（歌词编辑后会自动跟随）">刷新</button>
-        <button id="vb-export" class="btn ghost" type="button">导出 CSV</button>
+        <details class="vb-tools">
+          <summary aria-label="单词本工具"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg><span>工具</span></summary>
+          <div class="vb-actions">
+            <button id="vb-translate" class="btn" type="button" title="用机器翻译补全没有释义的单词（手动填写的不会被覆盖）">机翻释义</button>
+            <button id="vb-ai-fill" class="btn ai-btn" type="button" title="用 AI 补全空释义并校准机翻（手动和已有 AI 释义不会被覆盖）">AI 补全 / 校准释义</button>
+            <button id="vb-refresh" class="btn ghost" type="button" title="重新整理（歌词编辑后会自动跟随）">刷新</button>
+            <button id="vb-new-list" class="btn ghost" type="button">新建词库</button>
+            <button id="vb-export" class="btn ghost" type="button">导出 CSV</button>
+          </div>
+        </details>
       </div>
-      <div class="vb-meta"><span id="vb-count" class="muted small"></span><span id="vb-status" class="muted small"></span></div>
+      <div class="vb-meta">
+        <span id="vb-count" class="muted small"></span><span id="vb-status" class="muted small"></span>
+        <div class="vb-shortcuts">
+          <button class="btn small" type="button" id="vb-add">＋ 添加单词</button>
+          <button class="btn small" type="button" id="vb-train">练习此范围</button>
+        </div>
+      </div>
       <div id="vb-list" class="vb-list"></div>
     </section>
   </main>
 </div>
+
+<dialog class="dlg" id="dlg-study-word" aria-labelledby="study-word-title">
+  <form>
+    <div class="dlg-head"><h3 id="study-word-title">添加日语单词</h3><button class="icon-btn" type="button" aria-label="关闭">×</button></div>
+    <div class="dlg-body">
+      <label class="field">单词<input class="input" name="surface" required maxlength="60" placeholder="例　飛行機" lang="ja" autocomplete="off" /></label>
+      <label class="field">假名读音<input class="input" name="kana" maxlength="100" placeholder="例　ひこうき" lang="ja" autocomplete="off" /></label>
+      <label class="field">中文释义<input class="input" name="meaning" required maxlength="300" placeholder="例　飞机" autocomplete="off" /></label>
+      <span role="status" class="small muted">保存到「收藏的单词」，可以直接用来练习。</span>
+    </div>
+    <div class="dlg-foot"><button class="btn ghost" type="button">取消</button><button class="btn primary" type="submit">保存并收藏</button></div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="dlg-study-plan" aria-labelledby="study-plan-title">
+  <form method="dialog">
+    <div class="dlg-head"><h3 id="study-plan-title">学习计划</h3><button class="icon-btn" value="cancel" type="submit" aria-label="关闭">×</button></div>
+    <div class="dlg-body">
+      <label class="field">每日目标<select class="input" name="goal" aria-label="每日目标">
+        <option value="5">5 题</option><option value="10">10 题</option><option value="15">15 题</option><option value="20">20 题</option><option value="30">30 题</option>
+      </select></label>
+      <label class="field">每日复习词源<select class="input" name="source" aria-label="每日复习词源">
+        <option value="mixed">单词本优先，基础词补充</option><option value="library">仅日语单词本</option><option value="starred">仅收藏单词</option><option value="starter">仅基础词汇</option>
+      </select></label>
+      <p class="muted">每日复习优先安排到期词和错词，答对后逐步延长复习间隔。每日复习与专项答题计入目标，自由翻卡不计入。</p>
+      <p class="muted">计划、答题记录与复习进度按账号保存在此浏览器。单词本沿用原有的同步设置。</p>
+    </div>
+    <div class="dlg-foot"><button class="btn ghost" value="cancel">取消</button><button class="btn primary" value="save">保存计划</button></div>
+  </form>
+</dialog>
 
 <!-- 打轴条 -->
 <div id="tapbar" class="tapbar" hidden>
@@ -298,14 +392,22 @@
 </div>
 
 <!-- ============================== 播放条 ============================== -->
-<footer class="player">
-  <button id="btn-player-collapse" class="icon-btn player-collapse" type="button" title="收起播放条" aria-label="收起播放条">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
-  </button>
+<div class="player-slot">
+<footer class="player glass">
+  <div class="track" data-cmd="info" role="button" tabindex="0" aria-label="歌曲信息与音频">
+    <div class="cover" id="track-art" aria-hidden="true"></div>
+      <div class="song-head">
+    <div class="song-title-row">
+      <span id="song-title" class="song-title">JP Lyrics Studio</span>
+
+    </div>
+    <div id="song-artist" class="song-artist">日语歌曲练习</div>
+  </div>
+
+  </div>
+
   <div class="player-main">
-    <button id="btn-player-ellipsis" class="icon-btn player-ellipsis" type="button" title="展开播放控制" aria-label="展开播放控制" aria-expanded="false">
-      <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
-    </button>
+
     <button id="btn-prev" class="icon-btn" type="button" title="上一句（←）" aria-label="上一句">
       <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM19 5v14L9 12z" fill="currentColor"/></svg>
     </button>
@@ -319,19 +421,13 @@
     <button id="btn-forward-tenth" class="icon-btn player-portrait-control" type="button" title="前进 0.1 秒" aria-label="前进 0.1 秒">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7M13 5l7 7-7 7"/></svg>
     </button>
-    <button class="icon-btn player-portrait-control" type="button" data-cmd="ktv-sync" title="KTV 音频识别对齐" aria-label="KTV 音频识别对齐">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
-    </button>
-    <button id="btn-back5" class="icon-btn hide-sm" type="button" title="后退 3 秒" aria-label="后退 3 秒">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>
-    </button>
+
+    <button type="button" data-cmd="ktv-sync" id="quick-mic" class="icon-btn" aria-label="听歌对齐" title="听歌对齐"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg></button>
     <div class="player-extra">
       <button id="btn-loop" class="icon-btn" type="button" title="单句循环（R）" aria-label="单句循环">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/></svg>
       </button>
-      <button id="btn-multi" class="icon-btn" type="button" title="多行选择（M）" aria-pressed="false" aria-label="多行选择">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><rect x="3.5" y="15" width="17" height="5" rx="1.5"/><path d="M7 11.5h10"/></svg>
-      </button>
+
     </div>
   </div>
   <div class="player-seek">
@@ -339,7 +435,12 @@
     <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="进度" />
     <span id="time-dur" class="time">--:--</span>
   </div>
-  <div class="player-side">
+  <div class="player-options">
+    <label class="rate" title="全局播放速度（[ / ] 调节）">
+
+      <span id="rate-label" class="rate-label">1×</span>
+      <select id="rate-select" aria-label="播放速度"></select>
+    </label>
     <div class="volume" title="音量（- / = 调节，Ctrl+↑/↓ 微调）">
       <button id="btn-mute" class="icon-btn tiny" type="button" aria-pressed="false" aria-label="静音">
         <svg class="ic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
@@ -347,11 +448,20 @@
       </button>
       <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="音量" />
     </div>
-    <label class="rate" title="全局播放速度（[ / ] 调节）">
-      <span class="muted small">速度</span>
-      <span id="rate-label" class="rate-label">1×</span>
-      <select id="rate-select" aria-label="播放速度"></select>
-    </label>
+    <button aria-controls="audio-options" id="btn-player-ellipsis" class="icon-btn player-ellipsis" type="button" title="展开播放控制" aria-label="展开播放控制" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M18 8h3M3 16h3m5 0h10M13 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></button>
+  <button id="btn-player-collapse" class="icon-btn player-collapse" type="button" title="收起播放条" aria-label="收起播放条">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
+  </div>
+  <div class="player-side" id="audio-options" hidden>
+    <div class="extra-actions">
+    <button id="btn-back5" class="icon-btn" type="button" title="后退 3 秒" aria-label="后退 3 秒">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>
+    后退 3 秒</button>
+    <button class="icon-btn player-portrait-control" type="button" data-cmd="ktv-sync" title="KTV 音频识别对齐" aria-label="KTV 音频识别对齐">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+    听歌对齐</button>
+    </div>
     <div class="seg tiny source" title="音源：本地音频 / 计时器（配合外部播放器）">
       <button type="button" data-source="audio" class="active">音频</button>
       <button type="button" data-source="timer">计时</button>
@@ -367,6 +477,7 @@
   <div id="status" class="status" role="status" aria-live="polite"></div>
   <audio id="audio" preload="auto" playsinline></audio>
 </footer>
+</div>
 <button id="btn-player-expand" class="player-expand" type="button" title="展开播放条" aria-label="展开播放条">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
 </button>
@@ -375,6 +486,7 @@
 <div id="word-toolbar" class="word-toolbar" hidden>
   <div class="wt-row">
     <span id="wt-info" class="wt-info" lang="ja"></span>
+    <button id="wt-range" class="btn small" type="button" aria-pressed="false" title="点选同一行的另一个词，选择中间所有词">多选</button>
     <button id="wt-close" class="icon-btn tiny" type="button" aria-label="关闭">×</button>
   </div>
   <div class="wt-row">
@@ -492,14 +604,80 @@
   </div>
 </dialog>
 
+<dialog id="dlg-playlist" class="dlg wide" aria-labelledby="pl-h">
+  <div class="dlg-head"><h3 id="pl-h">歌单</h3><button id="pl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="pl-tabs" role="tablist">
+    <button class="pl-tab active" data-pl-tab="link" type="button" role="tab">粘贴链接</button>
+    <button class="pl-tab" data-pl-tab="search" type="button" role="tab">搜索歌单</button>
+    <button class="pl-tab" data-pl-tab="manage" type="button" role="tab">管理 / 批量导入</button>
+  </div>
+  <div class="dlg-body">
+    <div class="pl-pane" data-pl-pane="link">
+      <form id="pl-link-form" class="form-row">
+        <input id="pl-link-input" class="input" type="text" autocomplete="off" placeholder="粘贴网易云歌单分享链接或纯数字 ID" />
+        <button id="pl-link-submit" class="btn primary" type="submit">读取歌单</button>
+      </form>
+      <div id="pl-link-status" class="pl-status small muted"></div>
+      <div class="pl-note muted small">
+        支持 <code>music.163.com/#/playlist?id=…</code>、<code>/playlist?id=…</code>、歌单分享文本与纯数字 ID。
+        <b>只支持公开歌单</b>：「我喜欢的音乐」等私密歌单需要网易云登录凭据，本项目不收集、不存储。
+        导入只保存曲目元数据和歌词，<b>不下载音频</b>。
+      </div>
+    </div>
+    <div class="pl-pane" data-pl-pane="search" hidden>
+      <form id="pl-search-form" class="form-row">
+        <input id="pl-q" class="input" type="search" autocomplete="off" placeholder="歌单关键词，如 日语 / JPOP / 动漫" />
+        <button class="btn primary" type="submit">搜索</button>
+      </form>
+      <div id="pl-results" class="pl-results"></div>
+    </div>
+    <div class="pl-pane" data-pl-pane="manage" hidden>
+      <form id="pl-create-form" class="form-row">
+        <input id="pl-create-name" class="input" type="text" maxlength="100" placeholder="输入新歌单名称" required />
+        <button class="btn primary" type="submit">新建歌单</button>
+      </form>
+      <label class="pl-list-order">歌单排序
+        <select id="pl-list-sort" class="input" aria-label="歌单列表排序">
+          <option value="default">默认顺序</option>
+          <option value="name">名称正序</option>
+          <option value="nameDesc">名称倒序</option>
+          <option value="newest">最近创建</option>
+          <option value="oldest">最早创建</option>
+          <option value="updated">最近更新</option>
+          <option value="most">曲目从多到少</option>
+          <option value="fewest">曲目从少到多</option>
+        </select>
+      </label>
+      <div id="pl-manage-list" class="pl-manage"></div>
+      <div class="pl-note muted small">
+        「开始导入」会逐首拉取歌词并写入曲库：单并发、每首间隔 0.6 秒，失败自动退避重试 3 次。
+        千首歌单约需 10–20 分钟，可随时暂停 / 停止；进度会保存，刷新页面后从「续跑未导入」继续。
+        导入期间云同步推送合并到结束后一次性执行。已导入的曲目不会被重复创建。
+      </div>
+    </div>
+  </div>
+  <div class="dlg-foot"><button class="btn ghost" type="button" onclick="this.closest('dialog').close()">关闭</button></div>
+</dialog>
+
+<dialog id="dlg-playlist-picker" class="dlg" aria-labelledby="pl-picker-title">
+  <form id="pl-picker-form">
+    <div class="dlg-head"><h3 id="pl-picker-title">添加到歌单</h3></div>
+    <div id="pl-picker-list" class="dlg-body pl-picker-list"></div>
+    <div class="dlg-foot">
+      <button class="btn ghost" type="button" onclick="this.closest('dialog').close()">取消</button>
+      <button class="btn primary" type="submit">添加</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlg-search" class="dlg wide" aria-labelledby="sr-h">
   <div class="dlg-head"><h3 id="sr-h">联网搜索歌词</h3><button id="sr-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
   <div class="dlg-body">
     <form id="sr-form" class="search-form" autocomplete="off">
-      <input id="sr-q" class="input" type="search" placeholder="歌名 歌手（如：夜に駆ける YOASOBI）" />
+      <input id="sr-q" class="input" type="search" aria-label="搜索歌名或歌手" placeholder="歌名 歌手（如：夜に駆ける YOASOBI）" />
       <button class="btn primary" type="submit">搜索</button>
     </form>
-    <label id="sr-bind-row" class="chk bind-row" hidden><input id="sr-bind" type="checkbox" /> 绑定到当前歌曲 <b id="sr-bind-name"></b>（保留已上传的音频；不勾选则作为新歌曲加入曲库）</label>
+    <label id="sr-bind-row" class="chk bind-row" hidden><input id="sr-bind" type="checkbox" /> <span>绑定到 <b id="sr-bind-name"></b>，保留已有音频。<br/>不勾选则添加为新歌。</span></label>
     <div class="sr-tabs">
       <button type="button" class="sr-tab" data-src="netease"><span class="dot" data-state="idle"></span>网易云</button>
       <button type="button" class="sr-tab" data-src="lrclib"><span class="dot" data-state="idle"></span>LRCLIB</button>
@@ -724,10 +902,27 @@
   </div>
 </dialog>
 
+<dialog id="dlg-word-lists" class="dlg" aria-labelledby="wl-title">
+  <div class="dlg-head"><h3 id="wl-title">收藏 / 选择词库</h3><button id="wl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <label class="chk"><input id="wl-star" type="checkbox" />收藏（不指定词库也可）</label>
+    <p class="muted small">可加入多个词库；取消收藏和全部词库勾选可移出收藏。已保存的词条随账号云同步。</p>
+    <div id="wl-list" class="wl-list"></div>
+    <p id="wl-empty" class="muted small">暂无自建词库，点击下方按钮新建。</p>
+    <p id="wl-status" class="error small" role="status"></p>
+  </div>
+  <div class="dlg-foot"><button id="wl-new" class="btn ghost" type="button">新建词库</button><button id="wl-save" class="btn primary" type="button">保存</button></div>
+</dialog>
+<dialog id="dlg-new-word-list" class="dlg" aria-labelledby="wl-new-title">
+  <div class="dlg-head"><h3 id="wl-new-title">新建词库</h3><button id="wl-new-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <label class="field"><span>词库名称</span><input id="wl-name" class="input" maxlength="50" placeholder="例如：N2 重点词" /></label>
+    <p id="wl-new-status" class="error small" role="status"></p>
+  </div>
+  <div class="dlg-foot"><button id="wl-create" class="btn primary" type="button">创建</button></div>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/polish.js?v=1" defer></script>
-<script src="lib/kuromoji.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

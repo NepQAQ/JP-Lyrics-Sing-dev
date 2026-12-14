@@ -4,6 +4,22 @@
 
 ---
 
+## DawnUI
+
+Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)
+
+[组件库](https://dawnuix.vercel.app/components/) · [上游代码](https://github.com/csuyincs-creator/dawnui) · [随包许可](public/lib/dawnui/LICENSE.md)
+
+`public/lib/dawnui/` 下的组件改编自 DawnUI，按 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) 提供。商用需另向作者取得许可。分发这些组件时请保留本声明与许可文件。
+
+- Elastic 04 使用 Rubber Search、Leaf Tabs、Squash Play。
+- Instant 05 使用 Equalizer。
+- Essentials 08 使用 Fullscreen、Sidebar Toggle、Next Track。
+
+本地适配将演示定时器改为跟随实际的搜索焦点、标签选中、专注、曲库和播放状态，支持系统减弱动态效果。独立样式与模块从 `public/index.html` 引入。去掉相应的 link 和 script 以及组件目录即可移除这套交互，仍保留搜索框和阅读行的修复。
+
+---
+
 ## Animation Handbook
 
 - 项目主页：<https://github.com/matinmonshizadeh/animation-handbook>

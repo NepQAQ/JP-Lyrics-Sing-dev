@@ -3,31 +3,36 @@
 //   在线歌词源 → 浏览器直连（LRCLIB / PetitLyrics / MyMemory 翻译）
 //               + Cloudflare Worker 代理（网易云 / Marumaru，路由见 worker/src/index.js）
 // 接口签名与衍生版 jp-lyrics-studio 的 server/app.py 保持一致，前端模块无需感知存储差异。
+import { songSummary } from './catalog.js';
 import { cleanLine } from './state.js';
-import { sleep, downloadText, bus } from './util.js';
-import { buildVocab } from './vocab-core.js';
+import { retimeLines } from './timing.js';
+import { downloadText, bus } from './util.js';
+import { collectWords } from './vocab-data.js';
+import { makeAnalysisCache, canFillMeaning } from './ai-word-core.js';
 import { detectLyricLang } from './langdetect.js';
-import { searchIndex, buildResultUrl } from './mmaru-index.js';
 
 // =============================================================== 常量
-const SETTINGS_KEY = 'jls-settings';
-const DB_NAME = 'jp-lyrics-studio';
-const DB_VERSION = 1;
+import { online } from './providers.js';
+export { proxyBase } from './providers.js';
+import { openDB, idbGet, idbPut, idbIndexAll, idbGetAll, songTx, purgeByIndex } from './storage.js';
+import { isStudy } from './studies.js';
 
+const SETTINGS_KEY = 'jls-settings';
 const DEFAULT_SETTINGS = {
   songLang: 'ja',          // ja | en | ko（歌曲语言：日语走假名/罗马音，英语走 IPA，韩语走罗马字；英韩用按词标记）
-  theme: 'auto',            // auto | light | dark | mint | sand | sakura | sky | lavender
+  theme: 'dusk',            // dusk | auto | light | dark | mint | sand | sakura | sky | lavender
   viewMode: 'sing',         // sing（跟唱，高亮当前句并居中） | read（阅读平铺）
   layout: 'stack',          // stack（原文/罗马音/中文分行） | inline（逐词对照）
-  wordStyle: 'box',         // none | box（边框） | tint（交替底色） | underline
+  wordStyle: 'none',         // none | box（边框） | tint（交替底色） | underline
   wordStyleLongOnly: false, // 仅对长句启用单词样式
   longLineChars: 14,
   showFurigana: true,
   showRomaji: true,
-  romajiOnKana: false,    // 假名上方逐字注罗马音（日语）
+  romajiOnKana: false,    // 汉字和假名上方标注罗马音（日语）
   showEnIpa: true,        // 英语：音标行显示开关
   showKoRo: true,         // 韩语：罗马字行显示开关
   showZh: true,
+  albumArt: true,
   kanaScript: 'hiragana',   // 注音显示：hiragana | katakana
   playbackRate: 1.0,
   preservePitch: true,
@@ -53,7 +58,12 @@ const DEFAULT_SETTINGS = {
   autoWordTiming: true,     // 打开没有逐字时间轴的歌曲时自动获取
   cloudSync: true,          // 登录后启用云同步（本地变更防抖推送）
   songOrder: [],            // 曲库手动排序（歌曲 id 列表；随设置云同步）
+  librarySort: 'manual',
+  playlistListSort: 'default',
   vocabNotes: {},           // 单词本笔记（按词面：{meaning, source, note, starred}；随设置云同步）
+  vocabCollections: [],
+  playlists: [],            // 网易云歌单定义与逐首导入进度（随设置云同步，见 playlist-core.js）
+  activePlaylistId: '',     // 当前选中的歌单（设备专属，mergeConfig 会跳过，不跨设备同步）
 };
 
 const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual', 'romaSynced']);
@@ -254,7 +264,7 @@ export function recomputeEnds(lines) {
 }
 
 function fmtTimeTag(t) {
-  t = Math.max(0, Number(t) || 0);
+  t = Math.round(Math.max(0, Number(t) || 0)*100)/100;
   const m = Math.floor(t / 60);
   const s = t - m * 60;
   return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
@@ -295,102 +305,6 @@ function normalizeLines(items) {
   return lines;
 }
 
-// =============================================================== IndexedDB
-let dbPromise = null;
-
-function openDB() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        db.createObjectStore('songs', { keyPath: 'id' });
-        db.createObjectStore('history', { keyPath: 'id' }).createIndex('bySong', 'songId');
-        db.createObjectStore('snapshots', { keyPath: 'id' }).createIndex('bySong', 'songId');
-        db.createObjectStore('audio', { keyPath: 'songId' });
-        db.createObjectStore('dictionary', { keyPath: 'surface' });
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(new Error('无法打开本地数据库（IndexedDB）：' + (req.error && req.error.message || '')));
-    });
-  }
-  return dbPromise;
-}
-
-function idbReq(req) {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IndexedDB 请求失败'));
-  });
-}
-
-async function idbGet(store, key) {
-  const db = await openDB();
-  return idbReq(db.transaction(store).objectStore(store).get(key));
-}
-
-async function idbGetAll(store) {
-  const db = await openDB();
-  return idbReq(db.transaction(store).objectStore(store).getAll());
-}
-
-async function idbIndexAll(store, index, key) {
-  const db = await openDB();
-  return idbReq(db.transaction(store).objectStore(store).index(index).getAll(key));
-}
-
-async function idbPut(store, value) {
-  const db = await openDB();
-  return idbReq(db.transaction(store, 'readwrite').objectStore(store).put(value));
-}
-
-// 事务内按索引批量删除（游标逐条删，错误由事务统一上报）
-function purgeByIndex(store, indexName, key) {
-  const cursorReq = store.index(indexName).openCursor(IDBKeyRange.only(key));
-  cursorReq.onsuccess = () => {
-    const cursor = cursorReq.result;
-    if (cursor) { cursor.delete(); cursor.continue(); }
-  };
-}
-
-// 原子地读改写一首歌（songs + history + snapshots + audio 同一事务）。
-// fn(song, tx) 同步执行；返回值作为 resolve 值（undefined → 返回 song 本身）。
-async function songTx(id, fn) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(['songs', 'history', 'snapshots', 'audio'], 'readwrite');
-    let result;
-    let songRef = null;
-    let settled = false;
-    const fail = (err) => {
-      if (!settled) { settled = true; reject(err); }
-      try { t.abort(); } catch { /* 事务已完成 */ }
-    };
-    t.oncomplete = () => {
-      if (!settled) {
-        settled = true;
-        bus.emit('local:dirty', { type: 'song', id });
-        resolve(result !== undefined ? result : songRef);
-      }
-    };
-    t.onerror = () => fail(t.error || new Error('IndexedDB 写入失败'));
-    t.onabort = () => fail(t.error || new Error('IndexedDB 事务中止'));
-    const getReq = t.objectStore('songs').get(id);
-    getReq.onsuccess = () => {
-      const song = getReq.result;
-      if (!song) { fail(new Error(`未找到：${id}`)); return; }
-      song.lines = (song.lines || []).map(cleanLine); // 防御：剔除 _el 等运行时字段
-      songRef = song;
-      try {
-        result = fn(song, t);
-        t.objectStore('songs').put(song);
-      } catch (e) {
-        fail(e);
-      }
-    };
-  });
-}
-
 // =============================================================== 设置（localStorage）
 function readSettings() {
   let saved = {};
@@ -413,7 +327,7 @@ async function saveSettings(patch) {
     if (k in DEFAULT_SETTINGS) saved[k] = v;
   }
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
-  bus.emit('local:dirty', { type: 'settings' });
+  bus.emit('local:dirty', { type: 'settings', keys:Object.keys(patch || {}) });
   return readSettings();
 }
 
@@ -477,15 +391,6 @@ function makeSongRecord({ title, artist, album, source = 'local', sourceId, line
   };
 }
 
-async function saveSong(song, opts = {}) {
-  const { touch = true } = opts;
-  if (touch) song.updatedAt = now();
-  if (song.lines) song.lines = song.lines.map(cleanLine);
-  await idbPut('songs', song);
-  bus.emit('local:dirty', { type: 'song', id: song.id });
-  return song;
-}
-
 /**
  * 按手动排序整理曲库列表：order 里的按序在前，不在 order 里的新歌按最近打开置顶，
  * order 为空时退回「最近打开优先」。
@@ -499,31 +404,73 @@ export function sortSongsByOrder(songs, order) {
   return [...fresh, ...known];
 }
 
+// Only retain lightweight metadata. Update it after committed writes, never on abort.
+let catalog, catalogTask, catalogExpires = 0;
+function invalidateCatalog(){
+  catalog = null;
+  catalogTask = null;
+}
+// A different tab may edit the same IndexedDB. Never forward lyrics over
+// the channel. The short expiry also covers older clients without a sender.
+let catalogChannel;
+if (typeof window !== 'undefined' && typeof window.BroadcastChannel === 'function') {
+  try {
+    catalogChannel = new window.BroadcastChannel('jls-catalog-v1');
+    catalogChannel.onmessage = () => {
+      invalidateCatalog();
+      bus.emit('study:dirty');
+    };
+  } catch { /* private browsing */ }
+}
+bus.on('catalog:write',({id,song})=>{
+  catalogChannel?.postMessage(id);
+  catalogTask=null;
+  if(!catalog) return;
+  if(song) catalog.set(id,songSummary(song));
+  else catalog.delete(id);
+});
+
+async function readCatalog(){
+  // First open must run on the page so the guest seed can read localStorage.
+  await openDB();
+  if(typeof Worker!=='undefined'){
+    let worker;
+    try{
+      worker=new Worker(new URL('./catalog-worker.js',import.meta.url),{type:'module'});
+      return await new Promise((resolve,reject)=>{
+        worker.onmessage=({data})=>data.error?reject(new Error(data.error)):resolve(data.rows);
+        worker.onerror=worker.onmessageerror=reject;
+        worker.postMessage(null);
+      });
+    }catch{}finally{worker?.terminate();}
+  }
+  return (await idbGetAll('songs')).map(songSummary);
+}
+
+async function catalogRows(){
+  if (catalog && performance.now() >= catalogExpires) invalidateCatalog();
+  while(!catalog){
+    const task=catalogTask ??= readCatalog();
+    try{
+      const rows=await task;
+      if(task===catalogTask){
+        catalog=new Map(rows.map(s=>[s.id,s]));
+        catalogExpires=performance.now()+4000;
+      }
+    }finally{ if(task===catalogTask) catalogTask=null; }
+  }
+  return Array.from(catalog.values(),s=>({...s}));
+}
 async function songs() {
-  const rows = await idbGetAll('songs');
-  const out = rows.map((s) => ({
-    id: s.id,
-    title: s.title,
-    artist: s.artist,
-    album: s.album,
-    source: s.source,
-    sourceId: s.sourceId,
-    hasAudio: !!s.audio,
-    audioSize: s.audio?.size || 0,
-    timeline: s.timeline,
-    lang: s.lang || detectLyricLang(s.lines) || null, // 旧歌未存语种时按内容识别展示（打开时写回）
-    lineCount: (s.lines || []).length,
-    editedCount: (s.lines || []).filter((l) => l.wordsEdited || l.romaji != null).length,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-    lastOpenedAt: s.lastOpenedAt,
-  }));
-  return sortSongsByOrder(out, readSettings().songOrder);
+  return sortSongsByOrder(await catalogRows(), readSettings().songOrder);
+}
+async function cloudCatalog(){
+  return (await catalogRows()).filter(s=>!isStudy(s.id));
 }
 
 /** 保存曲库手动排序（存进设置，随云同步传播），返回排序后的列表。 */
 async function setOrder(ids) {
-  const known = new Set((await idbGetAll('songs')).map((s) => s.id));
+  const known = new Set((await catalogRows()).map((s) => s.id));
   const order = (ids || []).filter((id) => known.has(id));
   await saveSettings({ songOrder: order });
   return songs();
@@ -532,36 +479,68 @@ async function setOrder(ids) {
 // =============================================================== 单词本（纯客户端整理，笔记随设置云同步）
 
 /** 整理单词：songId 省略或 'all' 时覆盖全部歌曲。释义 / 收藏笔记按词面合并（跨歌曲共享）。 */
-async function vocab(songId) {
-  const rows = await idbGetAll('songs');
-  const order = readSettings().songOrder;
-  const pos = new Map((order || []).map((id, i) => [id, i]));
-  const target = String(songId || '');
-  const list = rows
-    .filter((s) => !target || target === 'all' || s.id === target)
-    .sort((a, b) => (pos.get(a.id) ?? 1e12) - (pos.get(b.id) ?? 1e12) || (b.updatedAt || 0) - (a.updatedAt || 0));
-  const songsIn = list.map((s) => ({
-    id: s.id,
-    title: s.title,
-    lines: (s.lines || []).map(cleanLine),
-  }));
-  const entries = buildVocab(songsIn, readSettings().vocabNotes || {});
-  return { entries };
+async function vocab(songId, { includeExcluded = false, signal, study=false } = {}) {
+  const { songOrder: order, vocabNotes: notes } = readSettings();
+  const query = { songId, order, notes, includeExcluded, study };
+  signal?.throwIfAborted();
+  if ((songId && songId !== 'all') || typeof Worker === 'undefined') return collectWords(query);
+  let worker;
+  let cancel;
+  try {
+    worker = new Worker(new URL('./vocab-worker.js', import.meta.url), { type: 'module' });
+    return await new Promise((resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener('abort', cancel, { once: true });
+      worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data);
+      worker.onmessageerror = worker.onerror = reject;
+      worker.postMessage(query);
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    // 旧版 WebView 或离线无法加载 worker 时回退到同一份统计逻辑。
+    return collectWords(query);
+  } finally {
+    if (cancel) signal?.removeEventListener('abort', cancel);
+    worker?.terminate();
+  }
 }
 
-/** 保存单词笔记（释义 / 收藏等）。items: [{surface, kana?, meaning?, source?, note?, starred?}]，按词面合并进设置。 */
+/** 保存单词笔记、收藏归属与错题状态；只更新传入字段，按词面跨歌曲共享。 */
 async function saveVocabNotes(items) {
-  const notes = { ...(readSettings().vocabNotes || {}) };
+  const settings = readSettings();
+  const notes = { ...(settings.vocabNotes || {}) };
   for (const it of items || []) {
     const key = String(it?.surface || '').trim();
     if (!key) continue;
+    if (it.collectionIds !== undefined && !Array.isArray(it.collectionIds)) throw new Error('词库选择无效');
+    if (it.collectionIds?.some(id => !settings.vocabCollections.some(c => c.id === id))) throw new Error('所选词库不存在，请重新选择');
+    if (it.studiedAt !== undefined && (!Number.isFinite(it.studiedAt) || it.studiedAt < 0)) throw new Error('学习时间无效');
     const old = notes[key] || {};
+    const keepMeaning = it.source === 'ai'
+      ? !canFillMeaning({ t: key, meaning: old.meaning, meaningSource: old.source })
+      : it.source === 'auto' && (old.source === 'user' || old.source === 'ai' || !!old.meaning?.trim());
+    const updatedAt = Math.max(Date.now(), (Number(old.updatedAt) || 0) + 1);
     const next = {
       kana: it.kana !== undefined ? String(it.kana || '') : (old.kana || ''),
-      meaning: it.meaning !== undefined ? String(it.meaning || '') : (old.meaning || ''),
-      source: it.source !== undefined ? String(it.source || '') : (old.source || ''),
+      meaning: !keepMeaning && it.meaning !== undefined ? String(it.meaning || '') : (old.meaning || ''),
+      source: !keepMeaning && it.source !== undefined ? String(it.source || '') : (old.source || ''),
+      meaningAt: !keepMeaning && (it.meaning !== undefined || it.source !== undefined) ? updatedAt : (old.meaningAt || 0),
       note: it.note !== undefined ? String(it.note || '') : (old.note || ''),
       starred: it.starred !== undefined ? !!it.starred : !!old.starred,
+      collectionIds: it.collectionIds !== undefined
+        ? [...new Set(it.collectionIds)]
+        : (old.collectionIds || []),
+      mistake: it.mistake !== undefined ? !!it.mistake : !!old.mistake,
+      mistakeCount: (old.mistakeCount || 0) + (it.mistake === true ? 1 : 0),
+      romaji: it.romaji !== undefined ? String(it.romaji || '') : (old.romaji || ''),
+      studiedAt: it.studiedAt !== undefined ? it.studiedAt : (old.studiedAt || 0),
+      excluded: it.excluded !== undefined ? !!it.excluded : !!old.excluded,
+      excludedAt: it.excluded !== undefined ? updatedAt : (old.excludedAt || 0),
+      analysis: it.analysis !== undefined
+        ? (it.analysis === null ? null : makeAnalysisCache({ k: it.kana ?? old.kana }, it.analysis.data))
+        : (old.analysis || null),
+      analysisAt: it.analysis !== undefined ? updatedAt : (old.analysisAt || 0),
+      updatedAt,
     };
     notes[key] = next;
   }
@@ -569,12 +548,30 @@ async function saveVocabNotes(items) {
   return { ok: true };
 }
 
+async function markVocabStudied(entry) {
+  const surface = String(entry?.t || '').trim();
+  if (!surface) throw new Error('无法记录空单词');
+  const note = readSettings().vocabNotes?.[surface];
+  if (note?.excluded || note?.studiedAt) return { studiedAt: note.studiedAt || 0 };
+  const studiedAt = Date.now();
+  await saveVocabNotes([{ surface, kana: entry.k, romaji: entry.r, studiedAt }]);
+  return { studiedAt };
+}
+
+async function createVocabCollection(name) {
+  const clean = String(name || '').trim();
+  if (!clean || clean.length > 50) throw new Error('词库名称需为 1～50 个字符');
+  const collections = readSettings().vocabCollections;
+  if (collections.some(c => c.name.toLowerCase() === clean.toLowerCase())) throw new Error('词库名称已存在');
+  const collection = { id: 'vc_' + hex(8), name: clean };
+  await saveSettings({ vocabCollections: [...collections, collection] });
+  bus.emit('vocab:collections-changed');
+  return collection;
+}
+
+// “最近打开”也要原子更新，避免旧副本覆盖同时提交的歌词。
 async function song(id) {
-  const s = await idbGet('songs', id);
-  if (!s) throw new Error(`未找到：${id}`);
-  s.lastOpenedAt = now();
-  await idbPut('songs', s);
-  return s;
+  return songTx(id, record => { record.lastOpenedAt = now(); }, { notify: false });
 }
 
 async function createSong(input, onProgress) {
@@ -619,7 +616,7 @@ async function createSong(input, onProgress) {
 
   if (hasAudio) {
     try {
-      await storeAudio(rec, audioFile, audioFile.name, audioFile.type || '');
+      Object.assign(rec, await storeAudio(rec, audioFile, audioFile.name, audioFile.type || ''));
     } catch (e) {
       await deleteSong(rec.id);
       throw e;
@@ -657,6 +654,7 @@ async function patchSong(id, patch) {
     for (const [k, v] of Object.entries(patch || {})) {
       if (SONG_FIELDS.has(k)) songRec[k] = v;
     }
+    songRec.updatedAt = now();
   });
 }
 
@@ -672,6 +670,7 @@ async function deleteSongData(id) {
     t.onerror = () => reject(t.error || new Error('IndexedDB 写入失败'));
     t.onabort = () => reject(t.error || new Error('IndexedDB 事务中止'));
   });
+  bus.emit('catalog:write',{id});
   revokeAudioUrl(id);
   return { ok: true };
 }
@@ -680,7 +679,8 @@ async function deleteSong(id) {
   const s = await idbGet('songs', id);
   if (!s) throw new Error(`未找到：${id}`);
   const out = await deleteSongData(id);
-  bus.emit('local:dirty', { type: 'song-delete', id });
+  if (!isStudy(id)) bus.emit('local:dirty', { type: 'song-delete', id });
+  else bus.emit('study:dirty');
   return out;
 }
 
@@ -693,17 +693,14 @@ async function storeAudio(songRec, blob, filename, contentType) {
   if (!EXT_MIME[ext]) {
     throw new Error('无法识别的音频格式，请上传 mp3 / m4a / flac / ogg / wav（NCM 会在浏览器里先还原）');
   }
-  revokeAudioUrl(songRec.id);
-  await idbPut('audio', {
-    songId: songRec.id,
-    blob,
-    mime: EXT_MIME[ext],
-    size: blob.size,
-    name: filename,
-    file: `${songRec.id}.${ext}`,
+  const meta = { file: songRec.id + '.' + ext, mime: EXT_MIME[ext], size: blob.size, name: filename };
+  const result = await songTx(songRec.id, (latest, tx) => {
+    tx.objectStore('audio').put({ songId: latest.id, blob, ...meta });
+    latest.audio = meta;
+    latest.updatedAt = now();
   });
-  songRec.audio = { file: `${songRec.id}.${ext}`, mime: EXT_MIME[ext], size: blob.size, name: filename };
-  return saveSong(songRec);
+  revokeAudioUrl(songRec.id);
+  return result;
 }
 
 async function uploadAudio(id, blob, filename, onProgress) {
@@ -718,6 +715,7 @@ async function deleteAudio(id) {
   return songTx(id, (songRec, t) => {
     t.objectStore('audio').delete(id);
     songRec.audio = null;
+    songRec.updatedAt = now();
   });
 }
 
@@ -743,16 +741,26 @@ async function removeAudioBlob(id) {
 
 const audioUrlCache = new Map(); // songId → { bust, url }
 
-/** 取音频的 object URL（Blob 从 IndexedDB 读出后生成；同 bust 复用，换 bust 时重建）。 */
+/** 取音频的 object URL。同 bust 复用，换 bust 时重建。 */
 async function audioUrl(id, bust = '') {
   const key = String(bust);
   const hit = audioUrlCache.get(id);
-  if (hit && hit.bust === key) return hit.url;
-  const rec = await idbGet('audio', id);
+  if (hit && hit.bust === key) {
+    audioUrlCache.delete(id);
+    audioUrlCache.set(id, hit);
+    return hit.url;
+  }
+  // 静态托管可能忽略 Range 请求。示例短曲也用 Blob，确保切句和原句预览能定位。
+  const rec = await getAudioBlob(id);
   if (!rec) throw new Error('该歌曲还没有音频');
+  // 并发的播放器和例句预览可能请求同一个 Blob。
+  const existing = audioUrlCache.get(id);
+  if (existing?.bust === key) return existing.url;
   const url = URL.createObjectURL(rec.blob);
-  if (hit) URL.revokeObjectURL(hit.url);
+  revokeAudioUrl(id);
   audioUrlCache.set(id, { bust: key, url });
+  // 避免长歌单的每一首曲目都一直占用对象 URL。
+  while (audioUrlCache.size > 6) revokeAudioUrl(audioUrlCache.keys().next().value);
   return url;
 }
 
@@ -795,6 +803,10 @@ function snapshotLines(t, songRec) {
     songId: songRec.id,
     createdAt: now(),
     timeline: songRec.timeline,
+    lang: songRec.lang ?? null,
+    syncInfo: songRec.syncInfo ?? null,
+    lyricSource: songRec.lyricSource ?? null,
+    romaSynced: songRec.romaSynced ?? false,
     lines: deepClone(songRec.lines || []),
   });
   return sid;
@@ -847,6 +859,8 @@ async function patchLines(id, patches, opts = {}) {
     for (const patch of patches || []) {
       const ln = byId.get(patch.id);
       if (!ln) continue;
+      if (opts.guard === 'analysis' && (ln.wordsEdited || ln.text !== patch.expectedText)) continue;
+      if (opts.guard === 'translation' && (ln.zh || ln.text !== patch.expectedText)) continue;
       const before = deepClone(ln);
       for (const [k, v] of Object.entries(patch)) {
         if (!LINE_FIELDS.has(k)) continue;
@@ -900,6 +914,9 @@ async function replaceLyrics(id, payload) {
     if (payload.timeline) timeline = payload.timeline;
 
     if (keepEdits && songRec.lines && songRec.lines.length) {
+      const oldSource = songRec.lyricSource || { source: songRec.source, sourceId: songRec.sourceId };
+      const sourceChanged = payload.source && (oldSource.source !== payload.source
+        || String(oldSource.sourceId || '') !== String(payload.sourceId || ''));
       const pool = new Map();
       for (const old of songRec.lines) {
         const key = normKey(old.text);
@@ -917,8 +934,13 @@ async function replaceLyrics(id, payload) {
           usedIds.add(old.id);
         }
         for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'roma', 'romaVer', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']) {
+          if (sourceChanged && (k === 'roma' || k === 'romaVer')) continue;
           const empty = (v) => v == null || v === false || v === '';
           if (empty(ln[k]) && !empty(old[k])) ln[k] = deepClone(old[k]);
+        }
+        if (!ln.wordsEdited && (sourceChanged || (ln.roma || '') !== (old.roma || ''))) {
+          ln.words = null;
+          ln.romaVer = 0;
         }
         if (!ln.zh && old.zh) ln.zh = old.zh;
         if (!ln.wordTiming && old.wordTiming && Math.abs(old.time - ln.time) < 0.5) {
@@ -927,7 +949,7 @@ async function replaceLyrics(id, payload) {
       }
     }
 
-    const snap = songRec.lines && songRec.lines.length ? snapshotLines(t, songRec) : null;
+    const snap = snapshotLines(t, songRec);
     songRec.lines = newLines.map(cleanLine);
     songRec.timeline = newLines.length ? timeline : 'none';
     songRec.syncInfo = null; // 歌词变了：允许重新自动获取逐字时间轴
@@ -939,6 +961,7 @@ async function replaceLyrics(id, payload) {
     }
     if (payload.source) {
       songRec.lyricSource = { source: payload.source, sourceId: String(payload.sourceId || '') };
+      songRec.romaSynced = false;
     }
     songRec.updatedAt = now();
     addHistory(t, id, [{
@@ -946,6 +969,23 @@ async function replaceLyrics(id, payload) {
       summary: payload.note || `替换歌词（${newLines.length} 行）`,
       snapshot: snap,
     }]);
+  });
+}
+
+// 保存打点时将歌词与时间轴元数据放入同一个事务，撤销也用同一份快照。
+async function saveTapTiming(id, lineIds, stamps) {
+  return songTx(id, (song, tx) => {
+    if (song.lines.length !== lineIds.length || song.lines.some((line,i) => line.id !== lineIds[i])) {
+      throw new Error('打轴期间歌词已更改，请重新打开歌曲');
+    }
+    const lines = retimeLines(song.lines, stamps);
+    const snapshot = snapshotLines(tx, song);
+    recomputeEnds(lines);
+    song.lines = lines;
+    song.timeline = 'synced';
+    song.syncInfo = { source:'手动打轴' };
+    song.updatedAt = now();
+    addHistory(tx, id, [{ kind:'lyrics', summary:'手动打轴 ' + stamps.length + ' 句', snapshot }]);
   });
 }
 
@@ -966,7 +1006,14 @@ async function revert(id, hid) {
     return songTx(id, (songRec, t) => {
       const newSnap = snapshotLines(t, songRec); // 先给当前歌词做快照，便于再撤销
       songRec.lines = (snap.lines || []).map(cleanLine);
-      songRec.timeline = snap.timeline || songRec.timeline;
+      songRec.timeline = snap.timeline ?? songRec.timeline;
+      // 旧快照只有时间轴和歌词。保留用户在替换后手动选择的语种。
+      if (!songRec.langManual) {
+        songRec.lang = Object.hasOwn(snap, 'lang') ? snap.lang : detectLyricLang(songRec.lines) || null;
+      }
+      for (const key of ['syncInfo', 'lyricSource', 'romaSynced']) {
+        if (Object.hasOwn(snap, key)) songRec[key] = snap[key];
+      }
       songRec.updatedAt = now();
       addHistory(t, id, [{
         lineId: null, kind: 'lyrics',
@@ -1015,380 +1062,13 @@ async function downloadLrc(id, zh = false) {
   return { ok: true };
 }
 
-// =============================================================== 在线歌词源
-// 网易云 / Marumaru 走本仓库的 Cloudflare Worker 代理（浏览器直连会被 CORS 拦截）；
-// LRCLIB / PetitLyrics / MyMemory 均允许跨域，浏览器直连。
-// 本地开发 / GitHub Pages 下自动回落到独立部署的 Worker；可用 localStorage 键
-// jplrc-proxy-base 覆盖（如本地 wrangler dev 的 http://127.0.0.1:8787），
-// jplrc-proxy-off=1 可临时关闭网易云源。
-const PROXY_FALLBACK = 'https://jp-lyrics-proxy.nepqaq.workers.dev';
-
-export function proxyBase() {
-  try {
-    const custom = String(localStorage.getItem('jplrc-proxy-base') || '').trim();
-    if (custom) return custom.replace(/\/+$/, '');
-  } catch { /* localStorage 不可用时走默认 */ }
-  try {
-    const host = location.hostname;
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '';
-    const isGithubPages = /\.github\.io$/i.test(host);
-    return (isLocal || isGithubPages) ? PROXY_FALLBACK : ''; // 同源部署（Worker 托管静态资源）
-  } catch {
-    return PROXY_FALLBACK;
-  }
-}
-
-function neteaseDisabled() {
-  try { return localStorage.getItem('jplrc-proxy-off') === '1'; } catch { return false; }
-}
-
-// 带超时的 JSON 请求：限流或线路不稳时不至于把整个搜索拖死
-async function fetchJson(url, timeoutMs = 12000) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, {
-      signal: ctrl.signal,
-      // 跳过浏览器 HTTP 缓存：代理侧已有自己的缓存策略，浏览器再缓存一次
-      // 会把一次临时的空结果固化下来，导致「明明有歌却搜不到」。
-      cache: 'no-store',
-    });
-    let data = null;
-    try { data = await response.json(); } catch { data = null; }
-    if (!response.ok) {
-      const err = data && data.error;
-      const msg = typeof err === 'string' ? err : (err && err.message);
-      throw new Error(msg || `代理 HTTP ${response.status}`);
-    }
-    return data || {};
-  } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）`);
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function proxyJson(path, { timeout = 15000, retries = 0, retryDelay = 600 } = {}) {
-  let lastErr = null;
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      return await fetchJson(proxyBase() + path, timeout);
-    } catch (e) {
-      lastErr = e;
-      if (attempt < retries) await sleep(retryDelay);
-    }
-  }
-  throw lastErr || new Error('代理请求失败');
-}
-
-function stamp() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-}
-
-async function neteaseSearch(q, limit = 8) {
-  if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
-  const norm = (s) => String(s ?? '').trim().toLowerCase();
-  const matches = (data) => data?.query != null && norm(data.query) === norm(q);
-  // 关键词放进路径（并附随机时间戳）：移动网络与中间缓存常把 URL 查询串丢掉，
-  // 于是同一个 /api/search 缓存被不同关键词共用，返回上一个关键词的结果。
-  // 同时保留 ?q= 形式，代理还没升级到路径式时仍可用。
-  const buildUrls = () => {
-    const tail = `limit=${limit}&_t=${stamp()}`;
-    return [
-      `/api/search/${encodeURIComponent(q)}?${tail}`,
-      `/api/search?q=${encodeURIComponent(q)}&${tail}`,
-    ];
-  };
-  let lastError = null;
-  // 两轮：任一次都拿不到「关键词一致」的结果时，再换时间戳重新取
-  for (let round = 0; round < 2; round++) {
-    for (const url of buildUrls()) {
-      let data;
-      try {
-        data = await fetchJson(proxyBase() + url, 9000);
-      } catch (e) {
-        lastError = e;
-        continue;
-      }
-      if (matches(data)) {
-        const results = Array.isArray(data?.results) ? data.results : [];
-        return { query: q, results: results.slice(0, limit) };
-      }
-      lastError = new Error('返回结果与关键词不一致，请再点一次搜索');
-    }
-  }
-  throw lastError || new Error('网易云搜索失败');
-}
-
-async function neteaseLyric(id) {
-  if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
-  const data = await proxyJson(`/api/lyric?id=${encodeURIComponent(id)}`, { timeout: 15000 });
-  if (!Array.isArray(data.lines) || !data.lines.length) throw new Error('该歌曲没有歌词');
-  return data;
-}
-
-// LRCLIB 单次请求：限时 9s（限流时服务器会拖慢响应），503/429 退避重试一次
-async function lrclibQuery(params) {
-  const clean = {};
-  for (const [k, v] of Object.entries(params)) {
-    if (v) clean[k] = v;
-  }
-  if (!Object.keys(clean).length) return [];
-  const url = new URL('https://lrclib.net/api/search');
-  for (const [k, v] of Object.entries(clean)) url.searchParams.set(k, v);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9000);
-    try {
-      const r = await fetch(url.toString(), {
-        signal: ctrl.signal,
-        headers: { 'Lrclib-Client': 'jp-lyrics-studio' },
-      });
-      if (r.status === 429 || r.status === 503) {
-        await sleep(500); // 服务器过载/限流，稍后重试
-        continue;
-      }
-      if (r.status >= 400) return [];
-      const data = await r.json();
-      return Array.isArray(data) ? data : [];
-    } catch (e) {
-      if (attempt === 0) await sleep(500);
-      else return [];
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return [];
-}
-
-// 搜索策略分两波：
-// 第一波（并行）：全文 q + 整句当 track_name —— 覆盖绝大多数场景，一轮往返即出结果
-// 第二波（并行）：「歌名 歌手」「歌手 歌名」拆分 —— 第一波结果不足时补充
-async function lrclibSearch(q) {
-  const query = String(q || '').trim();
-  if (!query) return { query: q, results: [] };
-  const waves = [[{ q: query }, { track_name: query }]];
-  const tokens = query.split(/\s+/).filter(Boolean);
-  if (tokens.length >= 2) {
-    const second = [{ track_name: tokens.slice(0, -1).join(' '), artist_name: tokens[tokens.length - 1] }];
-    if (tokens.slice(1).join(' ') !== tokens.slice(0, -1).join(' ')) {
-      second.push({ track_name: tokens.slice(1).join(' '), artist_name: tokens[0] });
-    }
-    waves.push(second);
-  }
-  const seen = new Set();
-  const out = [];
-  for (const wave of waves) {
-    const lists = await Promise.all(wave.map((p) => lrclibQuery(p)));
-    for (const item of lists.flat()) {
-      if (!item || item.id == null || seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push(item);
-    }
-    if (out.length >= 5) break;
-  }
-  // 有同步歌词的排前面
-  out.sort((a, b) => (a.syncedLyrics ? 0 : 1) - (b.syncedLyrics ? 0 : 1));
-  return { query: q, results: out.slice(0, 20) };
-}
-
-// marumaru 的 search-all 把整个关键词当一个词处理，「歌名 歌手」组合查询必然落空，
-// 所以只按歌名搜，无结果时再用歌手名兜底
-//
-// 上游站内搜索已改为 Google CSE 宿主页（服务端搜索永远 0 结果），因此先走本地
-// 离线索引 /data/marumaru-index.json 做模糊匹配；worker 的旧搜索路径保留作兜底，
-// 上游若恢复可用即自然生效。
-const MMARU_INDEX_LS_KEY = 'mmaru.index.v1';
-const MMARU_INDEX_TTL = 7 * 24 * 3600 * 1000;   // 7 天
-let mmaruIndexCache = null;                     // 解析后的索引（内存只解析一次）
-let mmaruIndexPromise = null;
-
-async function loadMarumaruIndex() {
-  if (mmaruIndexCache) return mmaruIndexCache;
-  if (mmaruIndexPromise) return mmaruIndexPromise;
-  mmaruIndexPromise = (async () => {
-    // localStorage 缓存 raw 文本（7 天 TTL），命中免网络
-    try {
-      const cell = JSON.parse(localStorage.getItem(MMARU_INDEX_LS_KEY) || 'null');
-      if (typeof cell?.text === 'string' && Date.now() - (cell.fetched || 0) < MMARU_INDEX_TTL) {
-        const idx = JSON.parse(cell.text);
-        if (Number(idx?.v) === 1 && Array.isArray(idx.songs)) {
-          mmaruIndexCache = idx;
-          return idx;
-        }
-      }
-    } catch (e) { console.debug('marumaru 索引 localStorage 缓存不可用', e); }
-    // 网络加载（强缓存优先：索引随站点发布，内容随部署更新）
-    const res = await fetch('/data/marumaru-index.json', { cache: 'force-cache' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const text = await res.text();
-    const idx = JSON.parse(text);
-    if (Number(idx?.v) !== 1 || !Array.isArray(idx.songs)) throw new Error('索引格式不正确');
-    mmaruIndexCache = idx;
-    try { localStorage.setItem(MMARU_INDEX_LS_KEY, JSON.stringify({ fetched: Date.now(), text })); }
-    catch (e) { console.debug('marumaru 索引写入 localStorage 失败（可能超出配额）', e); }
-    return idx;
-  })().catch((e) => {
-    mmaruIndexPromise = null;   // 失败不固化，下次可重试；索引不可用时回落 worker 搜索
-    console.debug('marumaru 离线索引加载失败，回落 worker 搜索', e);
-    return null;
-  });
-  return mmaruIndexPromise;
-}
-
-async function marumaruSearch(title, artist = '') {
-  // 1) 本地离线索引优先（含宽松二次匹配），命中即返回与 worker 相同的结果形状
-  try {
-    const idx = await loadMarumaruIndex();
-    if (idx) {
-      const items = searchIndex(idx, title, artist, 10)
-        .map((r) => ({ url: buildResultUrl(r.id), title: r.title, artist: r.artist }))
-        .filter((r) => r.url);
-      if (items.length) return { results: items };
-    }
-  } catch (e) { console.debug('marumaru 本地索引匹配失败，回落 worker 搜索', e); }
-  // 2) 兜底：原有 worker 抓取搜索（上游恢复后自然生效）
-  const queries = [...new Set([String(title || '').trim(), String(artist || '').trim()])].filter(Boolean);
-  for (const q of queries) {
-    // 关键词走路径式并附时间戳（与网易云搜索同一套防移动缓存串结果的策略）；
-    // marumaru 在国内移动网络上偶发较慢，超时放宽并重试一次，避免误报「暂不可用」
-    const url = `/api/marumaru/search/${encodeURIComponent(q)}?_t=${stamp()}`;
-    let data;
-    try {
-      data = await proxyJson(url, { timeout: 25000, retries: 1, retryDelay: 600 });
-    } catch (e) {
-      throw e;
-    }
-    if (data?.query != null && String(data.query).trim().toLowerCase() !== q.toLowerCase()) {
-      throw new Error('返回结果与关键词不一致，请重试');
-    }
-    let items = Array.isArray(data?.results) ? data.results : [];
-    if (!items.length) continue;
-    if (artist) {
-      const al = String(artist).toLowerCase();
-      items = items.slice().sort((a, b) => {
-        const aHit = `${a.title || ''} ${a.artist || ''}`.toLowerCase().includes(al) ? 1 : 0;
-        const bHit = `${b.title || ''} ${b.artist || ''}`.toLowerCase().includes(al) ? 1 : 0;
-        return bHit - aHit;
-      });
-    }
-    return { results: items.slice(0, 10) };
-  }
-  return { results: [] };
-}
-
-async function marumaruLyric(url) {
-  const data = await proxyJson(`/api/marumaru/lyric?url=${encodeURIComponent(url)}`, { timeout: 25000, retries: 1 });
-  if (!Array.isArray(data?.lines) || !data.lines.length) {
-    throw new Error('Marumaru 页面未能解析出歌词');
-  }
-  return data;
-}
-
-// =============================================================== PetitLyrics 逐字时间轴
-function base64ToUtf8(b64) {
-  const bin = atob(String(b64 || '').trim());
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder('utf-8').decode(bytes);
-}
-
-function parsePetitXml(xml) {
-  try {
-    const doc = new DOMParser().parseFromString(xml, 'text/xml');
-    const ltype = doc.querySelector('lyricsType')?.textContent || '';
-    const ldata = doc.querySelector('lyricsData')?.textContent || '';
-    if (ltype !== '3' || !ldata) return [];
-    const inner = new DOMParser().parseFromString(base64ToUtf8(ldata), 'text/xml');
-    const lines = [];
-    for (const lineEl of inner.querySelectorAll('line')) {
-      const words = [];
-      for (const wEl of lineEl.querySelectorAll('word')) {
-        const text = (wEl.querySelector('wordstring')?.textContent || '').trim();
-        if (!text) continue;
-        words.push({
-          starttime: parseInt(wEl.querySelector('starttime')?.textContent || '0', 10) || 0,
-          endtime: parseInt(wEl.querySelector('endtime')?.textContent || '0', 10) || 0,
-          text,
-        });
-      }
-      const text = lineEl.querySelector('linestring')?.textContent || '';
-      if (text || words.length) lines.push({ text, words });
-    }
-    return lines;
-  } catch {
-    return [];
-  }
-}
-
-async function petit(title, artist = '') {
-  const cleanArtist = String(artist || '').split(/[,/&]| feat\.? /i)[0].trim();
-  const keys = [...new Set([cleanArtist, ''])]; // 先带歌手名查，查不到再去掉
-  for (const key of keys) {
-    const form = new URLSearchParams();
-    form.set('clientAppId', 'p1110417');
-    form.set('lyricsType', '3');
-    form.set('terminalType', '10');
-    form.set('key_title', String(title || ''));
-    if (key) form.set('key_artist', key);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-    try {
-      const r = await fetch('https://p0.petitlyrics.com/api/GetPetitLyricsData.php', {
-        method: 'POST',
-        body: form,
-        signal: ctrl.signal,
-      });
-      if (r.status >= 400) continue;
-      const lines = parsePetitXml(await r.text());
-      if (lines.length) return { lines };
-    } catch { /* 尝试去掉歌手名再查 */ }
-    finally { clearTimeout(timer); }
-  }
-  return { lines: [] };
-}
-
-// =============================================================== MyMemory →中机器翻译（日/英/韩）
-async function translate(texts, { from = 'ja' } = {}) {
-  const langpair = (from === 'en' || from === 'ko' ? from : 'ja') + '|zh-CN';
-  const list = (texts || []).map((t) => String(t)).slice(0, 200);
-  const out = [];
-  for (const t of list) {
-    if (!t.trim()) {
-      out.push('');
-      await sleep(150);
-      continue;
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-    try {
-      const r = await fetch(
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=${langpair}`,
-        { signal: ctrl.signal },
-      );
-      const data = r.ok ? await r.json() : null;
-      out.push(data?.responseData?.translatedText || '');
-    } catch {
-      out.push('');
-    } finally {
-      clearTimeout(timer);
-    }
-    await sleep(150); // 免费接口限速
-  }
-  return { results: out };
-}
-
-// =============================================================== 云同步底层（cloud.js 专用）
-// 这些方法直接读写 IndexedDB 且不触发 local:dirty 事件，
-// 供云同步引擎在「拉取合并」时应用远端数据，避免推送回环。
-
 async function rawSongs() {
   const rows = await idbGetAll('songs');
-  return rows.map((s) => ({ ...s, lines: (s.lines || []).map(cleanLine) }));
+  return rows.filter(s => !isStudy(s.id)).map((s) => ({ ...s, lines: (s.lines || []).map(cleanLine) }));
 }
 
 async function rawSong(id) {
+  if (isStudy(id)) return null;
   const s = await idbGet('songs', id);
   if (!s) return null;
   s.lines = (s.lines || []).map(cleanLine);
@@ -1418,6 +1098,11 @@ async function putAudioRaw(songId, blob, mime, size, name) {
 }
 
 async function getAudioBlob(id) {
+  if (isStudy(id) && (await idbGet('songs', id))?.audio?.bundled) {
+    const response = await fetch('music/' + id.at(-1) + '.mp3');
+    if (!response.ok) throw new Error('示例音频加载失败');
+    return { songId: id, blob: await response.blob() };
+  }
   return (await idbGet('audio', id)) || null;
 }
 
@@ -1456,6 +1141,8 @@ export const api = {
   setOrder,
   vocab,
   saveVocabNotes,
+  markVocabStudied,
+  createVocabCollection,
   song,
   createSong,
   importSong,
@@ -1469,6 +1156,7 @@ export const api = {
 
   // 云同步底层（cloud.js 使用；不触发 local:dirty）
   rawSongs,
+  cloudCatalog,
   rawSong,
   putSongRaw,
   putAudioRaw,
@@ -1479,18 +1167,11 @@ export const api = {
   /** lines: [{id, ...fields}]；record=true 写入编辑历史 */
   patchLines,
   replaceLyrics,
+  saveTapTiming,
   history,
   revert,
   downloadLrc,
   parseLrc: async (lrc) => parseLrc(lrc),
 
-  online: {
-    neteaseSearch,
-    neteaseLyric,
-    lrclibSearch,
-    marumaruSearch,
-    marumaruLyric,
-    petit,
-    translate,
-  },
+  online,
 };

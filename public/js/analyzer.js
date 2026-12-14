@@ -11,7 +11,7 @@ import { escapeHTML, normText } from './util.js';
 import { normalizeKanji } from './kanji-normalize.js';
 import { alignSourceRoma, numberReading, numberReadingInfo } from './source-roma.js';
 
-const DICT_PATH = '/dict/';
+const DICT_PATH = 'dict/';
 
 // 原项目内置的常见误读修正（kuromoji-IPADIC 在歌词里常读错）
 const DEFAULT_READINGS = {
@@ -28,17 +28,76 @@ let tokenizer = null;
 let loading = null;
 let userDict = {};
 
-export const isReady = () => !!tokenizer;
-export function setUserDict(dict) { userDict = dict || {}; }
+let worker, nextId=0, ready=false, dictChanged=true;
+let offload=typeof window!=='undefined' && typeof Worker!=='undefined';
+const pending=new Map();
+export const isReady = () => ready || !!tokenizer;
+export function setUserDict(dict) { userDict = dict || {}; dictChanged=true; }
 export function getUserDict() { return userDict; }
 
+// One dictionary per WebView. Only send strings and small results across threads.
+function disableWorker(){
+  offload=false;
+  ready=false;
+  worker?.terminate();
+  worker=null;
+  for(const finish of [...pending.values()]) finish(null);
+}
+async function runAnalysis(kind, payload, local){
+  if(offload){
+    const result=await new Promise(resolve=>{
+      const id=++nextId;
+      const timer=setTimeout(disableWorker,95000);
+      pending.set(id,reply=>{ clearTimeout(timer); pending.delete(id); resolve(reply); });
+      try{
+        if(!worker){
+          worker=new Worker(new URL('../analysis-worker.js',import.meta.url));
+          worker.onerror=worker.onmessageerror=disableWorker;
+          worker.onmessage=({data})=>data.unsupported?disableWorker():pending.get(data.id)?.(data);
+        }
+        worker.postMessage({id,kind,payload,dict:dictChanged?userDict:undefined});
+        dictChanged=false;
+      }catch{ disableWorker(); }
+    });
+    if(result?.error) throw new Error(result.error);
+    if(result){ ready=true; return result.value; }
+  }
+  await loadTokenizer();
+  return local();
+}
+
 export function ensureTokenizer() {
+  return runAnalysis('ready',null,()=>true);
+}
+export function dictionaryForms(surfaces){
+  return runAnalysis('forms',surfaces,()=>surfaces.map(baseFormOf));
+}
+export function titleReadingsFor(titles){
+  return runAnalysis('titles',titles,()=>titles.map(title=>tokenizer.tokenize(title)
+    .map(t=>t.reading && t.reading!=='*'?t.reading:t.surface_form).join('')));
+}
+
+let fallbackScript;
+async function loadTokenizer() {
+  // Only the fallback path needs kuromoji on the page. The normal path
+  // loads and inflates it entirely inside analysis-worker.js.
+  if (!globalThis.kuromoji && !globalThis.window?.kuromoji && typeof document!=='undefined') {
+    fallbackScript ??= new Promise((resolve,reject)=>{
+      const tag=document.createElement('script');
+      tag.src=new URL('../lib/kuromoji.js',import.meta.url);
+      tag.onload=resolve;
+      tag.onerror=()=>{fallbackScript=null;reject(new Error('kuromoji 未加载'));};
+      document.head.append(tag);
+    });
+    await fallbackScript;
+  }
+  const engine=globalThis.kuromoji || globalThis.window?.kuromoji;
   if (tokenizer) return Promise.resolve(tokenizer);
   if (loading) return loading;
   loading = new Promise((resolve, reject) => {
-    if (!window.kuromoji) { reject(new Error('kuromoji 未加载')); return; }
+    if (!engine) { reject(new Error('kuromoji 未加载')); return; }
     const timer = setTimeout(() => reject(new Error('词典加载超时（17MB，首次较慢）')), 90000);
-    window.kuromoji.builder({ dicPath: DICT_PATH }).build((err, tk) => {
+    engine.builder({ dicPath: DICT_PATH }).build((err, tk) => {
       clearTimeout(timer);
       if (err) { reject(err); return; }
       tokenizer = tk;
@@ -391,7 +450,10 @@ function readingFromRuby(segs, a, b) {
 export async function analyzeText(text, { ruby = null, roma = null } = {}) {
   const src = String(text || '');
   if (!src.trim()) return [];
-  await ensureTokenizer();
+  const segs = Array.isArray(ruby) ? ruby : ruby ? parseRubyHTML(ruby) : null;
+  return runAnalysis('line',{src,ruby:segs,roma},()=>analyzeTokens(src,segs,roma));
+}
+function analyzeTokens(src,segs,roma) {
   const toks = tokenize(src);
   // 来源罗马音（网易云）：对齐到原文，校正词典猜错的读音，并给阿拉伯数字补上读法
   if (roma) alignSourceRoma(toks, roma, tokenKana);
@@ -399,7 +461,6 @@ export async function analyzeText(text, { ruby = null, roma = null } = {}) {
   let words = groups.map(tokensToWord);
 
   // 外部注音覆盖读音
-  const segs = ruby ? parseRubyHTML(ruby) : null;
   const segText = segs ? segs.map(s => s.b).join('') : '';
   if (segs && segText.replace(/\s+/g, '') === src.replace(/\s+/g, '') && segText.length === src.length) {
     let pos = 0;
@@ -430,9 +491,15 @@ export function hasUnreadDigits(words) {
   return Array.isArray(words) && words.some(w => !w.p && /^[0-9０-９]+$/.test(w.t) && (w.r || '') === w.t);
 }
 
-/** 整行罗马音：手动覆盖优先，否则由单词拼接 */
+/** 整行罗马音：手动编辑优先，其次来源罗马音，最后自动生成。 */
+export function usesSourceRomaji(line) {
+  return !line.romaji && !line.wordsEdited && !Object.keys(line.roMarks || {}).length
+    && typeof line.roma === 'string' && !!line.roma.trim();
+}
+
 export function lineRomaji(line) {
   if (line.romaji) return line.romaji;
+  if (usesSourceRomaji(line)) return line.roma.trim();
   return (line.words || []).filter(w => !w.p && w.r).map(w => w.r).join(' ');
 }
 
